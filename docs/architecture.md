@@ -81,7 +81,7 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 `metrics.summarize_records(records)` 仅依赖记录字典，便于离线重算与测试：
 
 - 任务级：`task_success_rate` + Wilson 95% 区间；
-- 多次采样：对每个 k 计算 `pass@k`（至少一次成功）与 `pass_all_at_k`（即 pass^k，全部成功）；
+- 多次采样：对每个 k 计算「至少一次通过」（`pass_at_k`）与「全部通过」（`pass_all_at_k`）；
 - 检查聚合：按维度 / 层 / 检查名聚合通过率、CI、平均分；
 - 工具：调用次数、错误率、序列精确匹配率（需要 `metadata.tool_behavior.expected_tool_calls`）；
 - 性能与成本：agent 事件延迟与 wall-clock 延迟 P50/P95、token 汇总、按单价估算成本；

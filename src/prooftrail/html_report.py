@@ -469,10 +469,9 @@ def render_html(document: Mapping[str, Any]) -> str:
         last = pass_k_rows[-1]
         kpis.append(
             (
-                f"pass@{last['k']} 与 pass^{last['k']}",
-                f"{_pct(float(last['pass_at_k']))}",
-                f"pass^{last['k']}（全部通过）{_pct(float(last['pass_all_at_k']))} · "
-                f"{last.get('cases', 0)} 个多 trial 用例参与",
+                f"多次采样（{last['k']} 次）",
+                f"{_pct(float(last['pass_at_k']))} / {_pct(float(last['pass_all_at_k']))}",
+                f"至少一次通过 / 全部通过 · {last.get('cases', 0)} 个用例参与",
                 "ok",
             )
         )

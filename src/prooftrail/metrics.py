@@ -36,7 +36,7 @@ def pass_at_k(n: int, c: int, k: int) -> float:
 
 
 def pass_all_at_k(n: int, c: int, k: int) -> float:
-    """Probability that all k sampled attempts pass (pass^k / reliability)."""
+    """Probability that all k sampled attempts pass (all-pass rate / reliability)."""
     if n <= 0 or c < 0 or k <= 0 or n < k:
         raise ValueError("pass_all_at_k requires n >= k >= 1 and 0 <= c <= n")
     c = min(c, n)

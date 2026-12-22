@@ -143,9 +143,8 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     ]
     for row in summary.get("pass_at_k") or []:
         lines.append(
-            f"| pass@{row['k']} / pass^{row['k']} | "
-            f"{_pct(float(row['pass_at_k']))} / {_pct(float(row['pass_all_at_k']))} "
-            f"({row['cases']} cases) |"
+            f"| 多次采样（{row['k']} 次） | 至少一次通过 {_pct(float(row['pass_at_k']))} · "
+            f"全部通过 {_pct(float(row['pass_all_at_k']))} · {row['cases']} 个用例参与 |"
         )
     if reliability.get("trial_agreement_rate") is not None:
         lines.append(

@@ -43,7 +43,8 @@ def test_cli_run_writes_results_and_markdown(tmp_path, capsys):
     report = report_path.read_text(encoding="utf-8")
     assert "Headline metrics" in report
     assert "Task success rate" in report
-    assert "pass@2" in report
+    assert "多次采样（2 次）" in report
+    assert "至少一次通过" in report
     assert "Dimension breakdown" in report
     printed = capsys.readouterr().out
     assert "status=passed" in printed
@@ -127,6 +128,8 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
     assert "核心指标" in html
     assert "用例明细" in html
     assert "sales-001" in html
+    assert "多次采样（2 次）" in html
+    assert "pass^2" not in html
     queue_path = out_dir / "review_queue.jsonl"
     assert queue_path.exists()
     rows = [json.loads(line) for line in queue_path.read_text(encoding="utf-8").splitlines() if line]

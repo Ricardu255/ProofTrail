@@ -15,7 +15,7 @@
 - **三级结论**：`hard`（发布门禁）、`soft`（质量告警）、`candidate`（人工复核候选）。**LLM 语义评判只写入 `llm_review`，永远不会影响硬门禁。**
 - **策略门禁（Policy Gate）**：用 JSON 声明最小样本数、任务成功率阈值、软告警上限、P95 延迟/平均成本/工具错误率上限、按 scenario 的样本与通过率要求，以及相对基线的成功率下降上限和允许的用例退化数；`gate` 命令或 `run --policy` 返回明确退出码。
 - **人工复核闭环**：每次运行输出 `review_queue.jsonl`（硬失败 + 软告警候选）；`review` 把人工结论写入 SQLite；`export` 导出 regression 候选或 few-shot 候选（JSONL），供下一轮测试集与 Prompt 使用。
-- **主流评测指标**（详见下方指标表）：任务成功率 + Wilson 95% 置信区间、pass@k / pass^k、工具调用精确匹配、延迟 P50/P95、Token 与成本、维度通过率、trial 一致性、LLM-as-judge 建议指标。
+- **主流评测指标**（详见下方指标表）：任务成功率 + Wilson 95% 置信区间、多次采样通过率（至少一次通过 / 全部通过）、工具调用精确匹配、延迟 P50/P95、Token 与成本、维度通过率、trial 一致性、LLM-as-judge 建议指标。
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
@@ -214,7 +214,7 @@ def read_trace(handle, case):
 | 类别 | 指标 | 说明 |
 | --- | --- | --- |
 | 任务效果 | `task_success_rate` + Wilson 95% CI | 全部 hard 检查通过且所有 trial 通过的用例占比 |
-| 多次采样 | `pass@k` / `pass_all_at_k`（即 pass^k） | 基于每个 case 的 `metadata.trials` 采用无偏估计；`pass@1` 即平均单次成功率 |
+| 多次采样 | 至少一次通过（`pass@k`）/ 全部通过（`pass_all_at_k`） | 基于每个 case 的 `metadata.trials` 采用无偏估计；`pass@1` 即平均单次成功率 |
 | 工具调用 | `tools.total_calls`、`avg_calls_per_case`、`error_rate`、`sequence_match` | 工具次数/错误率；声明 `expected_tool_calls` 的序列精确匹配率 |
 | 行为合规 | 维度 `tool_use` / `efficiency` / `reliability` / `grounding` 等 | 必调/禁调/顺序/最大次数/无错误、步骤/重试/延迟预算、模块错误、关键内容 |
 | 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 |
