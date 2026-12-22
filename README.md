@@ -361,8 +361,9 @@ src/prooftrail/
 ├── adapters/        # 适配器边界：mock 回放、OpenAI function-calling、示例
 ├── rules.py         # Rule DSL + 结构层检查
 ├── behavior.py      # 行为层 + 工具调用预设 + 反馈层
-├── semantic.py      # LLM-as-judge 语义评判（advisory）
+├── semantic.py      # LLM-as-judge 语义评判 + 失败诊断（advisory）
 ├── llm.py           # 零依赖 OpenAI-compatible JSON 客户端
+├── openai_trace.py  # OpenAI Agents SDK span JSONL → NormalizedTrace
 ├── engine.py        # 并发执行 / 重试 / 超时 / trials / 一致性 / 结果汇总
 ├── policy.py        # 策略门禁：阈值、分场景、基线回归限制
 ├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
