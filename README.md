@@ -21,6 +21,12 @@
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。16px 基准字号、浅色清新配色、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
+## 界面预览
+
+[![ProofTrail 评测报告界面预览](docs/demo-report.png)](docs/demo-report.html)
+
+点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）：支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
+
 ## 架构
 
 ```mermaid

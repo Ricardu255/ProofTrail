@@ -53,7 +53,7 @@ main.wrap{padding:34px 24px 64px}
 .badge.bad{background:var(--bad-bg);color:var(--bad)}
 .badge.warn{background:var(--warn-bg);color:var(--warn)}
 .badge.neutral{background:var(--accent-soft);color:var(--accent-strong)}
-.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin:0 0 26px}
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:0 0 26px}
 .kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow)}
 .kpi-label{font-size:15px;color:var(--muted);margin-bottom:8px}
 .kpi-value{font-size:32px;font-weight:750;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
@@ -65,8 +65,9 @@ main.wrap{padding:34px 24px 64px}
 .panel h2{margin:0 0 16px;font-size:22px;line-height:1.35;font-weight:700}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
 .panel-head h2{margin:0}
-.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:22px;align-items:start;margin-bottom:22px}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:22px;align-items:start;margin-bottom:22px}
 .grid-2 .panel{margin-bottom:0}
+.grid-2 th,.grid-2 td{padding:10px 8px}
 table{width:100%;border-collapse:collapse;font-size:15.5px}
 th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--border);vertical-align:top}
 th{font-weight:650;color:var(--muted);background:var(--surface-soft)}
@@ -74,7 +75,7 @@ tr:last-child td{border-bottom:none}
 .table-wrap{overflow-x:auto}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14.5px;background:var(--surface-soft);border:1px solid var(--border);border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
 .dims{display:flex;flex-direction:column;gap:16px}
-.dim-row{display:grid;grid-template-columns:150px minmax(120px,1fr) auto;gap:14px;align-items:center}
+.dim-row{display:grid;grid-template-columns:minmax(120px,170px) minmax(160px,1fr) auto;gap:16px;align-items:center}
 .dim-name{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
 .bar{height:10px;border-radius:999px;background:#e6efec;overflow:hidden}
 .bar>span{display:block;height:100%;border-radius:999px;background:var(--accent)}
@@ -148,6 +149,19 @@ def _num(value: Any) -> str:
 
 def _badge(text: str, tone: str = "neutral") -> str:
     return f'<span class="badge {tone}">{_esc(text)}</span>'
+
+
+def _fmt_time(value: Any) -> str:
+    if not value:
+        return ""
+    text = str(value)
+    try:
+        from datetime import datetime
+
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return parsed.strftime("%Y-%m-%d %H:%M UTC")
+    except ValueError:
+        return text
 
 
 def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
@@ -394,12 +408,12 @@ def render_html(document: Mapping[str, Any]) -> str:
         f'<span><b>软告警</b> {run.get("soft_warnings", 0)}</span>'
         f'<span><b>框架版本</b> {_esc(run.get("framework_version", "unknown"))}</span>'
         + (
-            f'<span><b>开始</b> {_esc(run["started_at"])}</span>'
+            f'<span><b>开始</b> {_esc(_fmt_time(run.get("started_at")))}</span>'
             if run.get("started_at")
             else ""
         )
         + (
-            f'<span><b>完成</b> {_esc(run["finished_at"])}</span>'
+            f'<span><b>完成</b> {_esc(_fmt_time(run.get("finished_at")))}</span>'
             if run.get("finished_at")
             else ""
         )
@@ -427,17 +441,17 @@ def render_html(document: Mapping[str, Any]) -> str:
         )
     ]
     pass_k_rows = summary.get("pass_at_k") or []
-    if pass_k_rows:
+    if pass_k_rows and int(pass_k_rows[-1].get("k", 1)) > 1:
         last = pass_k_rows[-1]
-        if int(last.get("k", 1)) > 1:
-            kpis.append(
-                (
-                    f"pass@{last['k']} / pass^{last['k']}",
-                    f"{_pct(float(last['pass_at_k']))} / {_pct(float(last['pass_all_at_k']))}",
-                    f"{last.get('cases', 0)} 个多 trial 用例参与",
-                    "ok",
-                )
+        kpis.append(
+            (
+                f"pass@{last['k']} 与 pass^{last['k']}",
+                f"{_pct(float(last['pass_at_k']))}",
+                f"pass^{last['k']}（全部通过）{_pct(float(last['pass_all_at_k']))} · "
+                f"{last.get('cases', 0)} 个多 trial 用例参与",
+                "ok",
             )
+        )
     kpis.extend(
         [
             (
@@ -447,16 +461,10 @@ def render_html(document: Mapping[str, Any]) -> str:
                 "neutral",
             ),
             (
-                "Token 用量",
-                f"{int(tokens.get('total', 0)):,}",
+                "Token 与成本",
+                f"{int(tokens.get('total', 0)):,} tokens",
                 f"输入 {int(tokens.get('input', 0)):,} · 输出 {int(tokens.get('output', 0)):,} · "
-                f"平均 {tokens.get('avg_total', 0)}/用例",
-                "neutral",
-            ),
-            (
-                "估算成本",
-                f"{_num(cost.get('total', 0))} {cost.get('currency', '')}".strip(),
-                f"平均 {_num(cost.get('avg', 0))} / 用例",
+                f"成本 {_num(cost.get('total', 0))} {cost.get('currency', '')}".strip(),
                 "neutral",
             ),
             (
@@ -530,21 +538,21 @@ def render_html(document: Mapping[str, Any]) -> str:
             )
         parts.append("</ul></section>")
 
-    # Dimensions + scenarios
-    grid: list[str] = []
+    # Dimensions (full width) + scenarios / suspected modules
     if dims:
-        grid.append('<section class="panel"><h2>维度表现</h2><div class="dims">')
+        parts.append('<section class="panel"><h2>维度表现</h2><div class="dims">')
         for name, stats in dims.items():
             rate = float(stats.get("pass_rate", 0.0))
             bar_tone = "" if rate >= 0.9 else (" warn" if rate >= 0.6 else " bad")
-            grid.append(
+            parts.append(
                 '<div class="dim-row">'
                 f'<div class="dim-name">{_esc(name)}</div>'
                 f'<div class="bar"><span class="{bar_tone.strip()}" style="width:{rate * 100:.1f}%"></span></div>'
                 f'<div class="dim-val"><b>{_pct(rate)}</b> · {stats.get("passed", 0)}/{stats.get("total", 0)} 项</div>'
                 "</div>"
             )
-        grid.append("</div></section>")
+        parts.append("</div></section>")
+    grid: list[str] = []
     scenarios = summary.get("scenarios") or {}
     if scenarios:
         rows = [
@@ -553,25 +561,26 @@ def render_html(document: Mapping[str, Any]) -> str:
                 stats.get("cases", 0),
                 _pct(float(stats.get("pass_rate", 0.0))),
                 _ci(stats.get("ci95")),
-                f"{stats.get('p95_latency_ms', 0)} ms",
-                stats.get("avg_tokens", 0),
+                f"{_num(stats.get('p95_latency_ms', 0))} ms",
+                _num(stats.get("avg_tokens", 0)),
             ]
             for name, stats in scenarios.items()
         ]
         grid.append(
             '<section class="panel"><h2>场景统计</h2>'
-            + _table(["场景", "用例数", "通过率", "95% CI", "P95 延迟", "平均 Token"], rows)
+            + _table(["场景", "用例", "通过率", "95% CI", "P95 延迟", "平均 Token"], rows)
             + "</section>"
         )
-    # Suspected modules live in same grid if present
     if modules:
         chips = "".join(
             f'<span class="module-chip">{_esc(name)} · {count}</span>'
             for name, count in modules.most_common()
         )
         grid.append(f'<section class="panel"><h2>疑似模块</h2><div>{chips}</div></section>')
-    if grid:
+    if len(grid) > 1:
         parts.append('<div class="grid-2">' + "".join(grid) + "</div>")
+    elif grid:
+        parts.extend(grid)
 
     # Semantic advisory summary
     if semantic:
