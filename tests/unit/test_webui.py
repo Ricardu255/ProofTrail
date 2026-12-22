@@ -60,13 +60,14 @@ def test_render_ui_has_unified_form_and_tool_controls():
     assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
     assert 'id="task-list"' in html
     assert 'id="tools-block"' in html
-    assert 'id="tool-panel"' in html
-    assert 'id="tool-required"' in html
-    assert 'id="tool-order"' in html
-    assert 'id="tool-sequence"' in html
+    assert 'id="checks-block"' in html
+    assert "工具名，如 search" in html
     assert "必须调用" in html
     assert "禁止调用" in html
-    assert "read_file, search_knowledge_base" in html
+    assert "按添加顺序调用" in html
+    assert "不允许工具报错" in html
+    assert "read_file" in html
+    assert "search_knowledge_base" in html
     assert "工具栏" not in html
     assert "三步完成" not in html
 
@@ -78,7 +79,10 @@ def test_ui_index_and_static_report(ui_server):
     assert "Agent 评测" in body.decode("utf-8")
     demo_status, demo_body = _get(base + "/demo-report.html")
     assert demo_status == 200
-    assert "评测结果总览" in demo_body.decode("utf-8")
+    demo_html = demo_body.decode("utf-8")
+    assert "评测结果总览" in demo_html
+    assert "返回评测台" in demo_html
+    assert 'href="/"' in demo_html
 
 
 def test_ui_api_run_and_report_serving(ui_server):
@@ -180,6 +184,11 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
         "read_file",
         "search_knowledge_base",
     ]
+    all_checks = {c["name"]: c["passed"] for c in data["cases"][0]["checks"]}
+    assert all_checks["expected_keyword"] is True
+    assert all_checks["required_tools"] is True
+    assert all_checks["tool_sequence"] is True
+    assert all_checks["final_output"] is True
 
     status, failed = _post_json(
         base + "/api/run",

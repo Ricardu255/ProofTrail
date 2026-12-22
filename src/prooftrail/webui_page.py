@@ -28,27 +28,28 @@ body{margin:0;background:var(--bg);color:var(--ink);font-size:16px;line-height:1
 main{max-width:1080px;margin:0 auto;padding:28px 24px 64px}
 h1{margin:0 0 20px;font-size:30px;line-height:1.25;font-weight:750}
 .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px 26px;margin-bottom:22px;box-shadow:var(--shadow)}
-.presets-none{display:none}
 .field{margin-bottom:18px}
 .field > label{display:block;font-size:15.5px;font-weight:650;margin-bottom:6px}
 .input,.select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:11px 14px;line-height:1.5;transition:border-color .18s ease,box-shadow .18s ease}
 .input:focus,.select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(43,111,92,.14)}
-.task-head,.task-row{display:grid;grid-template-columns:1fr 240px 42px;gap:12px;align-items:center}
+.task-head,.task-main{display:grid;grid-template-columns:1fr 240px 42px;gap:12px;align-items:center}
 .task-head{font-size:15px;color:var(--muted);margin-bottom:6px;padding:0 2px}
-.task-list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
-.task-row{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
-.tool-panel{margin:0 0 18px;border:1px solid var(--border);border-radius:12px;padding:13px 16px;background:var(--surface-soft)}
-details.tool-panel summary{cursor:pointer;font-size:15.5px;font-weight:650}
-details.tool-panel .tool-grid{margin-top:14px}
-.tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end}
-.tool-grid .field{margin:0}
-.tool-grid .field label{display:block;font-size:15px;font-weight:600;margin-bottom:5px}
-.check-label{display:flex;align-items:center;gap:8px;font-size:15.5px;font-weight:600;padding-bottom:11px;cursor:pointer}
-.check-label input{width:18px;height:18px;accent-color:var(--accent)}
-.tool-checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.check-chip{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:600;border-radius:999px;padding:5px 12px}
-.check-chip.ok{background:var(--ok-bg);color:var(--ok)}
-.check-chip.bad{background:var(--bad-bg);color:var(--bad)}
+.task-list{display:flex;flex-direction:column;gap:12px;margin-bottom:12px}
+.task-row{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:12px 14px}
+.task-tools{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px}
+.tool-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tool-label{font-size:15px;font-weight:650;color:var(--muted);min-width:64px}
+.tool-chips{display:flex;flex-wrap:wrap;gap:6px}
+.tool-chip{display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:3px 8px 3px 12px;font-size:15px;font-weight:600}
+.tool-chip button{border:0;background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer;padding:0 2px}
+.tool-chip button:hover{color:var(--bad)}
+.tool-add-input{width:170px;padding:7px 10px;font-size:15px}
+.add-tool-btn{width:36px;height:36px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--accent-strong);font-size:20px;line-height:1;cursor:pointer;transition:background-color .18s ease}
+.add-tool-btn:hover{background:var(--accent-soft)}
+.tool-opts{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:15px;color:var(--muted);margin-top:2px}
+.tool-opts label{display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer}
+.tool-opts input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor:pointer}
+.tool-opts .tool-max-input{width:66px;padding:4px 8px;font-size:15px;border-radius:8px}
 .remove-btn{width:42px;height:42px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:21px;line-height:1;cursor:pointer;transition:background-color .18s ease,color .18s ease,border-color .18s ease}
 .remove-btn:hover{color:var(--bad);border-color:#e4b8ae;background:var(--bad-bg)}
 .add-btn{font:inherit;font-size:15.5px;font-weight:600;padding:8px 14px;border-radius:10px;border:1px dashed #b9cfc5;background:transparent;color:var(--accent-strong);cursor:pointer;transition:background-color .18s ease}
@@ -62,7 +63,7 @@ details.advanced summary{cursor:pointer;font-size:15.5px;font-weight:650}
 .btn:hover{background:var(--accent-strong);transform:translateY(-1px);box-shadow:0 8px 20px rgba(31,89,72,.18)}
 .btn:disabled{opacity:.65;cursor:progress;transform:none;box-shadow:none}
 .error{background:var(--bad-bg);color:var(--bad);border-radius:12px;padding:11px 14px;font-size:15.5px;margin:0 0 14px}
-.badge{display:inline-flex;align-items:center;padding:5px 12px;border-radius:999px;font-size:15px;font-weight:650;line-height:1.25;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;padding:4px 11px;border-radius:999px;font-size:15px;font-weight:650;line-height:1.25;white-space:nowrap}
 .badge.ok{background:var(--ok-bg);color:var(--ok)}
 .badge.bad{background:var(--bad-bg);color:var(--bad)}
 .badge.warn{background:var(--warn-bg);color:var(--warn)}
@@ -86,6 +87,10 @@ th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border);ve
 th{color:var(--muted);font-weight:650;background:var(--surface-soft);white-space:nowrap}
 tr:last-child td{border-bottom:none}
 td.mono,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:15px}
+.tool-checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.check-chip{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:600;border-radius:999px;padding:4px 12px}
+.check-chip.ok{background:var(--ok-bg);color:var(--ok)}
+.check-chip.bad{background:var(--bad-bg);color:var(--bad)}
 .fail-title{margin:20px 0 8px;font-size:17px;font-weight:700}
 .fail-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:15.5px}
 .fail-list li{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}
@@ -104,7 +109,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   h1{font-size:26px}.panel{padding:20px 18px}main{padding:20px 18px 48px}
   .kpi-value{font-size:23px}
   .task-head{display:none}
-  .task-row{grid-template-columns:1fr;gap:8px}
+  .task-main{grid-template-columns:1fr;gap:8px}
   .remove-btn{width:100%;height:38px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.001ms!important;animation-duration:.001ms!important}}
@@ -131,33 +136,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <div id="task-list" class="task-list"></div>
         <button id="add-task" class="add-btn" type="button">+ 添加任务</button>
       </div>
-
-      <details class="tool-panel" id="tool-panel" open>
-        <summary>工具检查（可选，多个工具用逗号分隔）</summary>
-        <div class="tool-grid">
-          <div class="field">
-            <label for="tool-required">必须调用</label>
-            <input id="tool-required" class="input" value="read_file, search_knowledge_base" placeholder="search, calc">
-          </div>
-          <div class="field">
-            <label for="tool-forbidden">禁止调用</label>
-            <input id="tool-forbidden" class="input" value="delete_all" placeholder="delete_all">
-          </div>
-          <div class="field">
-            <label for="tool-order">调用顺序（子序列）</label>
-            <input id="tool-order" class="input" value="read_file, search_knowledge_base" placeholder="read_file, search">
-          </div>
-          <div class="field">
-            <label for="tool-sequence">精确调用序列</label>
-            <input id="tool-sequence" class="input" value="read_file, search_knowledge_base" placeholder="read_file, search">
-          </div>
-          <div class="field">
-            <label for="tool-max">最多调用次数</label>
-            <input id="tool-max" class="input" type="number" min="0" value="3">
-          </div>
-          <label class="check-label"><input id="tool-no-errors" type="checkbox" checked> 不允许工具报错</label>
-        </div>
-      </details>
 
       <details class="advanced">
         <summary>高级选项</summary>
@@ -211,6 +189,16 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       <div id="tool-checks" class="tool-checks"></div>
     </div>
 
+    <div id="checks-block" hidden>
+      <div class="section-title">检查项（<span id="checks-count"></span>）</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>用例</th><th>层级</th><th>检查</th><th>结果</th><th>说明</th></tr></thead>
+          <tbody id="checks-body"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div id="fail-block" hidden>
       <div class="fail-title">未通过</div>
       <ul id="fail-list" class="fail-list"></ul>
@@ -240,13 +228,9 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var toolsBlock = document.getElementById("tools-block");
   var toolsBody = document.getElementById("tools-body");
   var toolChecks = document.getElementById("tool-checks");
-  var toolPanel = document.getElementById("tool-panel");
-  var toolRequired = document.getElementById("tool-required");
-  var toolForbidden = document.getElementById("tool-forbidden");
-  var toolOrder = document.getElementById("tool-order");
-  var toolSequence = document.getElementById("tool-sequence");
-  var toolMax = document.getElementById("tool-max");
-  var toolNoErrors = document.getElementById("tool-no-errors");
+  var checksBlock = document.getElementById("checks-block");
+  var checksBody = document.getElementById("checks-body");
+  var checksCount = document.getElementById("checks-count");
   var failBlock = document.getElementById("fail-block");
   var failList = document.getElementById("fail-list");
   var stepsBlock = document.getElementById("steps-block");
@@ -255,9 +239,88 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var reportLink = document.getElementById("report-link");
   var reportFrame = document.getElementById("report-frame");
 
-  function makeTaskRow(input, expect) {
+  var CHECK_LABELS = {
+    required_tools: "必须调用",
+    forbidden_tools: "禁止调用",
+    tool_order: "调用顺序",
+    max_tool_calls: "最多调用次数",
+    no_tool_errors: "无工具错误",
+    tool_sequence: "序列精确匹配"
+  };
+  var LAYER_LABELS = {
+    structure: "结构",
+    behavior: "行为",
+    consistency: "一致性",
+    feedback: "反馈"
+  };
+
+  function createToolLine(labelText, chipsClass, names, placeholder) {
+    var line = document.createElement("div");
+    line.className = "tool-line";
+    var label = document.createElement("span");
+    label.className = "tool-label";
+    label.textContent = labelText;
+    var chips = document.createElement("div");
+    chips.className = "tool-chips " + chipsClass;
+    var input = document.createElement("input");
+    input.className = "input tool-add-input";
+    input.type = "text";
+    input.placeholder = placeholder;
+    input.setAttribute("aria-label", labelText);
+    var addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "add-tool-btn";
+    addBtn.textContent = "+";
+    addBtn.setAttribute("aria-label", "添加" + labelText);
+
+    function addChip(raw) {
+      var name = String(raw || "").trim();
+      if (!name) return;
+      var exists = Array.prototype.slice.call(chips.children).some(function (chip) {
+        return chip.getAttribute("data-name") === name;
+      });
+      if (exists) return;
+      var chip = document.createElement("span");
+      chip.className = "tool-chip";
+      chip.setAttribute("data-name", name);
+      chip.appendChild(document.createTextNode(name));
+      var x = document.createElement("button");
+      x.type = "button";
+      x.setAttribute("aria-label", "移除 " + name);
+      x.textContent = "×";
+      x.addEventListener("click", function () { chip.remove(); });
+      chip.appendChild(x);
+      chips.appendChild(chip);
+    }
+
+    addBtn.addEventListener("click", function () {
+      addChip(input.value);
+      input.value = "";
+      input.focus();
+    });
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addChip(input.value);
+        input.value = "";
+      }
+    });
+    (names || []).forEach(addChip);
+
+    line.appendChild(label);
+    line.appendChild(chips);
+    line.appendChild(input);
+    line.appendChild(addBtn);
+    return line;
+  }
+
+  function makeTaskRow(input, expect, options) {
+    options = options || {};
     var row = document.createElement("div");
     row.className = "task-row";
+
+    var main = document.createElement("div");
+    main.className = "task-main";
     var inputEl = document.createElement("input");
     inputEl.className = "input task-input";
     inputEl.type = "text";
@@ -277,55 +340,71 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     removeBtn.textContent = "×";
     removeBtn.addEventListener("click", function () {
       row.remove();
-      if (!taskList.children.length) addTaskRow("", "");
+      if (!taskList.children.length) addTaskRow("", "", {});
     });
-    row.appendChild(inputEl);
-    row.appendChild(expectEl);
-    row.appendChild(removeBtn);
+    main.appendChild(inputEl);
+    main.appendChild(expectEl);
+    main.appendChild(removeBtn);
+    row.appendChild(main);
+
+    var tools = document.createElement("div");
+    tools.className = "task-tools";
+    tools.appendChild(createToolLine("必须调用", "required-chips", options.required || [], "工具名，如 search"));
+    tools.appendChild(createToolLine("禁止调用", "forbidden-chips", options.forbidden || [], "工具名，如 delete_all"));
+
+    var opts = document.createElement("div");
+    opts.className = "tool-opts";
+    var orderLabel = document.createElement("label");
+    var orderCheck = document.createElement("input");
+    orderCheck.type = "checkbox";
+    orderCheck.className = "tool-order-check";
+    orderCheck.checked = true;
+    orderLabel.appendChild(orderCheck);
+    orderLabel.appendChild(document.createTextNode("按添加顺序调用"));
+    var errorLabel = document.createElement("label");
+    var errorCheck = document.createElement("input");
+    errorCheck.type = "checkbox";
+    errorCheck.className = "tool-no-errors-check";
+    errorCheck.checked = true;
+    errorLabel.appendChild(errorCheck);
+    errorLabel.appendChild(document.createTextNode("不允许工具报错"));
+    var maxLabel = document.createElement("label");
+    maxLabel.appendChild(document.createTextNode("最多调用次数"));
+    var maxInput = document.createElement("input");
+    maxInput.className = "input tool-max-input";
+    maxInput.type = "number";
+    maxInput.min = "0";
+    maxInput.value = "3";
+    maxInput.setAttribute("aria-label", "最多调用次数");
+    maxLabel.appendChild(maxInput);
+    opts.appendChild(orderLabel);
+    opts.appendChild(errorLabel);
+    opts.appendChild(maxLabel);
+    tools.appendChild(opts);
+    row.appendChild(tools);
     return row;
   }
 
-  function addTaskRow(input, expect) {
-    var row = makeTaskRow(input, expect);
+  function addTaskRow(input, expect, options) {
+    var row = makeTaskRow(input, expect, options);
     taskList.appendChild(row);
     return row;
   }
 
   addTaskBtn.addEventListener("click", function () {
-    var row = addTaskRow("", "");
+    var row = addTaskRow("", "", {});
     var inputEl = row.querySelector(".task-input");
     if (inputEl) inputEl.focus();
   });
 
-  function splitTools(value) {
-    return String(value || "").split(/[,，\s]+/).map(function (item) {
-      return item.trim();
-    }).filter(Boolean);
-  }
-
-  function toolBehaviorFromPanel() {
-    if (!toolPanel.open) return null;
-    var behavior = {};
-    var required = splitTools(toolRequired.value);
-    var forbidden = splitTools(toolForbidden.value);
-    var order = splitTools(toolOrder.value);
-    var sequence = splitTools(toolSequence.value);
-    if (required.length) behavior.required_tools = required;
-    if (forbidden.length) behavior.forbidden_tools = forbidden;
-    if (order.length) behavior.tool_order = order;
-    if (sequence.length) behavior.expected_tool_calls = sequence;
-    var maxRaw = toolMax.value.trim();
-    if (maxRaw !== "") {
-      var maxCalls = Number(maxRaw);
-      if (Number.isInteger(maxCalls) && maxCalls >= 0) behavior.max_tool_calls = maxCalls;
-    }
-    if (toolNoErrors.checked) behavior.no_tool_errors = true;
-    return Object.keys(behavior).length ? behavior : null;
+  function chipNames(row, selector) {
+    return Array.prototype.slice.call(row.querySelectorAll(selector + " .tool-chip")).map(
+      function (chip) { return chip.getAttribute("data-name"); }
+    ).filter(Boolean);
   }
 
   function collectTasks() {
     var tasks = [];
-    var behavior = toolBehaviorFromPanel();
     Array.prototype.slice.call(taskList.querySelectorAll(".task-row")).forEach(function (row) {
       var inputEl = row.querySelector(".task-input");
       var expectEl = row.querySelector(".task-expect");
@@ -333,7 +412,24 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       var expect = expectEl ? expectEl.value.trim() : "";
       if (!input) return;
       var task = {input: input, expect: expect};
-      if (behavior) task.tool_behavior = behavior;
+      var behavior = {};
+      var required = chipNames(row, ".required-chips");
+      var forbidden = chipNames(row, ".forbidden-chips");
+      var order = row.querySelector(".tool-order-check");
+      var noErrors = row.querySelector(".tool-no-errors-check");
+      var maxInput = row.querySelector(".tool-max-input");
+      if (required.length) {
+        behavior.required_tools = required;
+        if (order && order.checked) behavior.tool_order = required;
+      }
+      if (forbidden.length) behavior.forbidden_tools = forbidden;
+      var maxRaw = maxInput ? maxInput.value.trim() : "";
+      if (maxRaw !== "") {
+        var maxCalls = Number(maxRaw);
+        if (Number.isInteger(maxCalls) && maxCalls >= 0) behavior.max_tool_calls = maxCalls;
+      }
+      if (noErrors && noErrors.checked) behavior.no_tool_errors = true;
+      if (Object.keys(behavior).length) task.tool_behavior = behavior;
       tasks.push(task);
     });
     return tasks;
@@ -356,15 +452,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     card.appendChild(v);
     kpiGrid.appendChild(card);
   }
-
-  var CHECK_LABELS = {
-    required_tools: "必须调用",
-    forbidden_tools: "禁止调用",
-    tool_order: "调用顺序",
-    max_tool_calls: "最多调用次数",
-    no_tool_errors: "无工具错误",
-    tool_sequence: "序列精确匹配"
-  };
 
   function renderTools(cases) {
     toolsBody.innerHTML = "";
@@ -409,6 +496,40 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       });
     });
     toolsBlock.hidden = rows === 0 && checks === 0;
+  }
+
+  function renderChecks(cases) {
+    checksBody.innerHTML = "";
+    var count = 0;
+    (cases || []).forEach(function (item) {
+      (item.checks || []).forEach(function (check) {
+        count += 1;
+        var tr = document.createElement("tr");
+        var cells = [
+          item.case_id,
+          LAYER_LABELS[check.layer] || check.layer,
+          check.name,
+          check.passed ? "通过" : "未通过",
+          check.message || "—"
+        ];
+        cells.forEach(function (text, index) {
+          var td = document.createElement("td");
+          td.textContent = text;
+          if (index === 2) td.className = "mono";
+          if (index === 3) {
+            var badge = document.createElement("span");
+            badge.className = "badge " + (check.passed ? "ok" : "bad");
+            badge.textContent = text;
+            td.textContent = "";
+            td.appendChild(badge);
+          }
+          tr.appendChild(td);
+        });
+        checksBody.appendChild(tr);
+      });
+    });
+    checksCount.textContent = String(count);
+    checksBlock.hidden = count === 0;
   }
 
   function renderSteps(cases) {
@@ -494,6 +615,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     }
 
     renderTools(data.cases || []);
+    renderChecks(data.cases || []);
     renderSteps(data.cases || []);
 
     failList.innerHTML = "";
@@ -560,7 +682,10 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     }
   });
 
-  addTaskRow("2025 年 Q4 营收是多少？", "200万");
+  addTaskRow("2025 年 Q4 营收是多少？", "200万", {
+    required: ["read_file", "search_knowledge_base"],
+    forbidden: ["delete_all"]
+  });
 })();
 </script>
 </body>

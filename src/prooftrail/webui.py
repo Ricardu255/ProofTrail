@@ -39,6 +39,20 @@ def _find_demo_report() -> Path | None:
     return None
 
 
+_BACK_LINK_HTML = (
+    '<a href="/" style="position:fixed;right:20px;bottom:20px;z-index:99;'
+    "background:#2b6f5c;color:#fdfbf5;text-decoration:none;font-weight:600;"
+    "font-size:15.5px;padding:10px 18px;border-radius:999px;"
+    'box-shadow:0 6px 20px rgba(31,89,72,.25)">← 返回评测台</a>'
+)
+
+
+def _inject_back_to_ui(page: str) -> str:
+    if "</body>" in page:
+        return page.replace("</body>", _BACK_LINK_HTML + "</body>", 1)
+    return page + _BACK_LINK_HTML
+
+
 def render_ui() -> str:
     return UI_HTML
 
@@ -91,7 +105,9 @@ class UIHandler(BaseHTTPRequestHandler):
             if demo is None:
                 self._send_bytes(404, b"not found", "text/plain; charset=utf-8")
                 return
-            self._send_bytes(200, demo.read_bytes(), "text/html; charset=utf-8")
+            page = demo.read_text(encoding="utf-8")
+            page = _inject_back_to_ui(page)
+            self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
             return
         if path.startswith("/runs/"):
             resolved = _resolve_artifact(self.server.output_dir, path[len("/runs/") :])
@@ -332,5 +348,15 @@ def _case_steps(record: Mapping[str, Any]) -> dict[str, Any]:
             }
             for check in record.get("checks", [])
             if check.get("dimension") == "tool_use"
+        ],
+        "checks": [
+            {
+                "layer": str(check.get("layer", "")),
+                "level": str(check.get("level", "")),
+                "name": str(check.get("name", "")),
+                "passed": bool(check.get("passed")),
+                "message": str(check.get("message") or ""),
+            }
+            for check in record.get("checks", [])
         ],
     }
