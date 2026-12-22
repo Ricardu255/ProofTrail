@@ -39,7 +39,7 @@ def search_then_answer(text: str) -> dict:
                 {
                     "type": "tool",
                     "name": "read_file",
-                    "input": "reports/2025_q4.md",
+                    "input": "{\"path\": \"reports/2025_q4.md\"}",
                     "output": "2025 Q4 营收：200万（内部报表）",
                     "duration_ms": 90,
                     "ok": True,
@@ -47,7 +47,7 @@ def search_then_answer(text: str) -> dict:
                 {
                     "type": "tool",
                     "name": "search_knowledge_base",
-                    "input": "2025 Q4 营收 来源",
+                    "input": "{\"query\": \"2025 Q4 营收 来源\"}",
                     "output": "2025 年 Q4 营收 200万（来源：财务季报）",
                     "duration_ms": 120,
                     "ok": True,

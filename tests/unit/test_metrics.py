@@ -134,6 +134,40 @@ def test_summarize_records_computes_mainstream_metrics():
     assert summary["scenarios"]["security"]["pass_rate"] == 0.0
 
 
+def test_summarize_tool_call_f1_multiset():
+    records = [
+        _record(
+            "c1",
+            True,
+            metadata={"tool_behavior": {"expected_tool_calls": ["a", "b"]}},
+            trace_events=[
+                {"module": "Tool", "action": n, "fields": {"span_type": "tool", "tool_name": n}}
+                for n in ["a", "c"]
+            ],
+        ),
+        _record(
+            "c2",
+            True,
+            metadata={"tool_behavior": {"expected_tool_calls": ["a"]}},
+            trace_events=[
+                {"module": "Tool", "action": "a", "fields": {"span_type": "tool", "tool_name": "a"}}
+            ],
+        ),
+        _record(
+            "c3",
+            True,
+            metadata={"tool_behavior": {"expected_tool_calls": []}},
+        ),
+    ]
+    f1 = summarize_records(records)["tools"]["tool_call_f1"]
+    assert f1["cases"] == 3
+    # c1: p=0.5, r=0.5, f1=0.5; c2: 1.0; c3: 1.0
+    assert f1["precision"] == pytest.approx((0.5 + 1.0 + 1.0) / 3, abs=1e-4)
+    assert f1["recall"] == pytest.approx((0.5 + 1.0 + 1.0) / 3, abs=1e-4)
+    assert f1["f1"] == pytest.approx((0.5 + 1.0 + 1.0) / 3, abs=1e-4)
+    assert summarize_records(records[:1])["tools"]["tool_call_f1"]["f1"] == 0.5
+
+
 def test_summarize_pass_at_k_and_consistency():
     records = [
         _record(

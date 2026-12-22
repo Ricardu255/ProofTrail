@@ -10,7 +10,7 @@ import difflib
 import json
 import math
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -310,6 +310,10 @@ def summarize_records(
     failed_tool_calls = 0
     sequence_expected = 0
     sequence_matched = 0
+    f1_cases = 0
+    f1_precision_sum = 0.0
+    f1_recall_sum = 0.0
+    f1_sum = 0.0
     aggregate_events = 0
 
     for record in records:
@@ -332,8 +336,29 @@ def summarize_records(
             for call in calls:
                 fields = call.get("fields") or {}
                 actual.append(str(fields.get("tool_name") or call.get("action")))
-            if actual == [str(item) for item in expected_calls]:
+            expected_names = [str(item) for item in expected_calls]
+            if actual == expected_names:
                 sequence_matched += 1
+            f1_cases += 1
+            if not actual and not expected_names:
+                precision = recall = f1 = 1.0
+            else:
+                actual_counts = Counter(actual)
+                expected_counts = Counter(expected_names)
+                matched = sum(
+                    min(count, actual_counts.get(name, 0))
+                    for name, count in expected_counts.items()
+                )
+                precision = matched / len(actual) if actual else 0.0
+                recall = matched / len(expected_names) if expected_names else 0.0
+                f1 = (
+                    2 * precision * recall / (precision + recall)
+                    if precision + recall > 0
+                    else 0.0
+                )
+            f1_precision_sum += precision
+            f1_recall_sum += recall
+            f1_sum += f1
 
     tokens_total = input_tokens + output_tokens
     input_price = float(price.get("input_per_1m", 0.0))
@@ -418,6 +443,12 @@ def summarize_records(
                 "total": sequence_expected,
                 "matched": sequence_matched,
                 "rate": round(sequence_matched / sequence_expected, 4) if sequence_expected else None,
+            },
+            "tool_call_f1": {
+                "cases": f1_cases,
+                "precision": round(f1_precision_sum / f1_cases, 4) if f1_cases else None,
+                "recall": round(f1_recall_sum / f1_cases, 4) if f1_cases else None,
+                "f1": round(f1_sum / f1_cases, 4) if f1_cases else None,
             },
         },
         "reliability": {

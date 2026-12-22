@@ -68,6 +68,8 @@ def test_render_ui_has_unified_form_and_tool_controls():
     assert "工具名，如 search" in html
     assert "必须调用" in html
     assert "禁止调用" in html
+    assert "参数匹配" in html
+    assert "tool-args-input" in html
     assert "按添加顺序调用" in html
     assert "不允许工具报错" in html
     assert "read_file" in html
@@ -144,7 +146,7 @@ def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
     calls = first["tool_calls"]
     assert len(calls) == 2
     assert [call["name"] for call in calls] == ["read_file", "search_knowledge_base"]
-    assert calls[0]["input"] == "reports/2025_q4.md"
+    assert json.loads(calls[0]["input"]) == {"path": "reports/2025_q4.md"}
     assert "200万" in calls[1]["output"]
     assert all(call["ok"] for call in calls)
     assert data["cases"][1]["tool_calls"] == []
@@ -157,6 +159,10 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
         "forbidden_tools": ["delete_all"],
         "tool_order": ["read_file", "search_knowledge_base"],
         "expected_tool_calls": ["read_file", "search_knowledge_base"],
+        "tool_args": [
+            {"tool": "read_file", "args": {"path": "reports/2025_q4.md"}},
+            {"tool": "search_knowledge_base", "args": {"query": "2025 Q4 营收 来源"}},
+        ],
         "max_tool_calls": 3,
         "no_tool_errors": True,
     }
@@ -183,6 +189,7 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
         "max_tool_calls": True,
         "no_tool_errors": True,
         "tool_sequence": True,
+        "tool_args": True,
     }
     assert [call["name"] for call in data["cases"][0]["tool_calls"]] == [
         "read_file",

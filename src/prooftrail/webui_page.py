@@ -50,6 +50,7 @@ h1{margin:0 0 20px;font-size:30px;line-height:1.25;font-weight:750}
 .tool-opts label{display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer}
 .tool-opts input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);cursor:pointer}
 .tool-opts .tool-max-input{width:66px;padding:4px 8px;font-size:15px;border-radius:8px}
+.tool-args-input{flex:1;min-width:240px;padding:7px 10px;font-size:15px}
 .remove-btn{width:42px;height:42px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:21px;line-height:1;cursor:pointer;transition:background-color .18s ease,color .18s ease,border-color .18s ease}
 .remove-btn:hover{color:var(--bad);border-color:#e4b8ae;background:var(--bad-bg)}
 .add-btn{font:inherit;font-size:15.5px;font-weight:600;padding:8px 14px;border-radius:10px;border:1px dashed #b9cfc5;background:transparent;color:var(--accent-strong);cursor:pointer;transition:background-color .18s ease}
@@ -297,7 +298,8 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     tool_order: "调用顺序",
     max_tool_calls: "最多调用次数",
     no_tool_errors: "无工具错误",
-    tool_sequence: "序列精确匹配"
+    tool_sequence: "序列精确匹配",
+    tool_args: "工具参数"
   };
   var LAYER_LABELS = {
     structure: "结构",
@@ -433,6 +435,21 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     opts.appendChild(errorLabel);
     opts.appendChild(maxLabel);
     tools.appendChild(opts);
+
+    var argsLine = document.createElement("div");
+    argsLine.className = "tool-line";
+    var argsLabel = document.createElement("span");
+    argsLabel.className = "tool-label";
+    argsLabel.textContent = "参数匹配";
+    var argsInput = document.createElement("input");
+    argsInput.className = "input tool-args-input";
+    argsInput.type = "text";
+    argsInput.placeholder = 'JSON 列表（可空），如 [{"tool":"read_file","args":{"path":"..."}}]';
+    argsInput.setAttribute("aria-label", "工具参数匹配规则");
+    argsInput.value = options.toolArgs || "";
+    argsLine.appendChild(argsLabel);
+    argsLine.appendChild(argsInput);
+    tools.appendChild(argsLine);
     row.appendChild(tools);
     return row;
   }
@@ -470,6 +487,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       var order = row.querySelector(".tool-order-check");
       var noErrors = row.querySelector(".tool-no-errors-check");
       var maxInput = row.querySelector(".tool-max-input");
+      var argsInput = row.querySelector(".tool-args-input");
       if (required.length) {
         behavior.required_tools = required;
         if (order && order.checked) behavior.tool_order = required;
@@ -481,6 +499,19 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         if (Number.isInteger(maxCalls) && maxCalls >= 0) behavior.max_tool_calls = maxCalls;
       }
       if (noErrors && noErrors.checked) behavior.no_tool_errors = true;
+      var argsRaw = argsInput ? argsInput.value.trim() : "";
+      if (argsRaw) {
+        var parsedArgs;
+        try {
+          parsedArgs = JSON.parse(argsRaw);
+        } catch (err) {
+          throw new Error("参数匹配规则不是合法 JSON：" + err.message);
+        }
+        if (!Array.isArray(parsedArgs)) {
+          throw new Error("参数匹配规则必须是 JSON 数组");
+        }
+        if (parsedArgs.length) behavior.tool_args = parsedArgs;
+      }
       if (Object.keys(behavior).length) task.tool_behavior = behavior;
       tasks.push(task);
     });
@@ -888,7 +919,14 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
     errorBox.hidden = true;
-    var tasks = collectTasks();
+    var tasks;
+    try {
+      tasks = collectTasks();
+    } catch (err) {
+      errorBox.textContent = err.message || String(err);
+      errorBox.hidden = false;
+      return;
+    }
     var payload = {
       agent: agentInput.value.trim(),
       tasks: tasks,
@@ -929,7 +967,8 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
 
   addTaskRow("2025 年 Q4 营收是多少？", "200万", {
     required: ["read_file", "search_knowledge_base"],
-    forbidden: ["delete_all"]
+    forbidden: ["delete_all"],
+    toolArgs: '[{"tool":"read_file","args":{"path":"reports/2025_q4.md"}}]'
   });
 })();
 </script>

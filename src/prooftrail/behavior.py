@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from .models import CheckResult, EvalCase, NormalizedTrace
+from .models import CheckResult, EvalCase, NormalizedTrace, TraceEvent
 
 _SYSTEM_CONSTRAINT_KEYS = {
     "max_steps",
@@ -21,6 +22,7 @@ _TOOL_BEHAVIOR_KEYS = {
     "max_tool_calls",
     "no_tool_errors",
     "expected_tool_calls",
+    "tool_args",
 }
 
 
@@ -252,7 +254,98 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
                 dimension="tool_use",
             )
         )
+    if "tool_args" in raw:
+        parsed_rules = _tool_arg_rules(raw["tool_args"], case)
+        if parsed_rules:
+            unmatched = []
+            for tool_name, expected_args in parsed_rules:
+                matched = any(
+                    call.tool_name == tool_name
+                    and _matches_args(_parse_tool_args(call), expected_args)
+                    for call in calls
+                )
+                if not matched:
+                    unmatched.append(f"{tool_name} {expected_args!r}")
+            checks.append(
+                CheckResult(
+                    layer="behavior",
+                    level="hard",
+                    name="tool_args",
+                    passed=not unmatched,
+                    actual=[
+                        {
+                            "tool": call.tool_name,
+                            "args": _parse_tool_args(call)
+                            if _parse_tool_args(call) is not None
+                            else call.fields.get("tool_input"),
+                        }
+                        for call in calls
+                    ],
+                    expected=[{"tool": name, "args": args} for name, args in parsed_rules],
+                    message=(
+                        "tool arguments matched"
+                        if not unmatched
+                        else "tool argument mismatch: " + "; ".join(unmatched)
+                    ),
+                    dimension="tool_use",
+                )
+            )
     return checks
+
+
+def _tool_arg_rules(raw_args: Any, case: EvalCase) -> list[tuple[str, Mapping[str, Any]]]:
+    if raw_args is None:
+        return []
+    if not isinstance(raw_args, list):
+        raise ValueError(f"case {case.case_id}: tool_behavior.tool_args must be a list")
+    rules: list[tuple[str, Mapping[str, Any]]] = []
+    for index, rule in enumerate(raw_args, 1):
+        if not isinstance(rule, Mapping):
+            raise ValueError(
+                f"case {case.case_id}: tool_behavior.tool_args[{index}] must be an object"
+            )
+        tool_name = rule.get("tool")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise ValueError(
+                f"case {case.case_id}: tool_behavior.tool_args[{index}].tool must be a non-empty string"
+            )
+        expected_args = rule.get("args")
+        if not isinstance(expected_args, Mapping):
+            raise ValueError(
+                f"case {case.case_id}: tool_behavior.tool_args[{index}].args must be an object"
+            )
+        rules.append((tool_name.strip(), dict(expected_args)))
+    return rules
+
+
+def _parse_tool_args(event: TraceEvent) -> Mapping[str, Any] | None:
+    fields = event.fields or {}
+    raw = fields.get("tool_args")
+    if raw is None:
+        raw = fields.get("tool_input")
+    if raw is None:
+        raw = fields.get("input")
+    if isinstance(raw, Mapping):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if isinstance(parsed, Mapping):
+            return parsed
+    return None
+
+
+def _matches_args(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, Mapping):
+        if not isinstance(actual, Mapping):
+            return False
+        return all(
+            key in actual and _matches_args(actual[key], value)
+            for key, value in expected.items()
+        )
+    return actual == expected
 
 
 _FEEDBACK_SIGNALS = {

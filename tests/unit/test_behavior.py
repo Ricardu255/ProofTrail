@@ -139,6 +139,101 @@ def test_feedback_signals_only_produce_candidate_checks():
     assert feedback_checks(NormalizedTrace(trace_id="t", final_output="ok")) == []
 
 
+def test_tool_args_match_supports_json_string_and_failures():
+    read_event = TraceEvent(
+        module="Tool",
+        action="read_file",
+        fields={
+            "span_type": "tool",
+            "tool_name": "read_file",
+            "tool_input": '{"path": "reports/2025_q4.md", "lines": 10}',
+        },
+    )
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "tool_behavior": {
+                "tool_args": [
+                    {"tool": "read_file", "args": {"path": "reports/2025_q4.md"}},
+                    {"tool": "read_file", "args": {"lines": 10}},
+                ]
+            }
+        },
+    )
+    checks = tool_behavior_checks(case, _trace(read_event))
+    assert len(checks) == 1
+    assert checks[0].name == "tool_args"
+    assert checks[0].passed is True
+    assert checks[0].dimension == "tool_use"
+
+    wrong = EvalCase(
+        case_id="c2",
+        metadata={
+            "tool_behavior": {
+                "tool_args": [{"tool": "read_file", "args": {"path": "wrong.md"}}]
+            }
+        },
+    )
+    failed = tool_behavior_checks(wrong, _trace(read_event))[0]
+    assert failed.passed is False
+    assert "tool argument mismatch" in failed.message
+    assert "read_file" in failed.message
+
+    missing_tool = EvalCase(
+        case_id="c3",
+        metadata={
+            "tool_behavior": {
+                "tool_args": [{"tool": "search", "args": {"query": "x"}}]
+            }
+        },
+    )
+    assert tool_behavior_checks(missing_tool, _trace(read_event))[0].passed is False
+
+    plain_text = TraceEvent(
+        module="Tool",
+        action="read_file",
+        fields={"span_type": "tool", "tool_name": "read_file", "tool_input": "reports/a.md"},
+    )
+    assert tool_behavior_checks(case, _trace(plain_text))[0].passed is False
+
+    with pytest.raises(ValueError, match="tool_args must be a list"):
+        tool_behavior_checks(
+            EvalCase(case_id="bad", metadata={"tool_behavior": {"tool_args": "x"}}),
+            _trace(),
+        )
+    with pytest.raises(ValueError, match="must be an object"):
+        tool_behavior_checks(
+            EvalCase(
+                case_id="bad",
+                metadata={"tool_behavior": {"tool_args": [{"tool": "a", "args": []}]}},
+            ),
+            _trace(),
+        )
+
+
+def test_tool_args_match_with_mapping_input_and_nested_subset():
+    event = TraceEvent(
+        module="Tool",
+        action="query_db",
+        fields={
+            "span_type": "tool",
+            "tool_name": "query_db",
+            "tool_input": {"filter": {"status": "paid"}, "limit": 5},
+        },
+    )
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "tool_behavior": {
+                "tool_args": [
+                    {"tool": "query_db", "args": {"filter": {"status": "paid"}}}
+                ]
+            }
+        },
+    )
+    assert tool_behavior_checks(case, _trace(event))[0].passed is True
+
+
 def test_tool_behavior_rejects_unknown_keys_and_bad_types():
     bad_key = EvalCase(case_id="c", metadata={"tool_behavior": {"unknown": []}})
     with pytest.raises(ValueError):
