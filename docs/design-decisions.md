@@ -1,0 +1,73 @@
+# 设计决策记录
+
+采用简短的 ADR 风格记录关键取舍，便于面试时解释“为什么这样做”。
+
+## ADR-1 适配器作为唯一外部边界
+
+**决策**：核心只认识 `ProjectAdapter(call_agent, read_trace, hard_gates, soft_quality)`；Agent 如何调用、原生 trace 长什么样由领域项目负责转换。
+
+**原因**：评测框架最容易被业务细节污染——工具名、Prompt、API 形态各不同。把变化收敛到一个适配器后，执行、判定、指标、报告都可以独立测试和复用。离线回放与真实 Agent 使用同一套流水线。
+
+**代价**：接入方需要写一个转换函数；我们用 `examples/adapters/` 和 README 给出可直接复制的模板。
+
+## ADR-2 确定性门禁与 LLM 建议分离
+
+**决策**：`hard` / `soft` / `candidate` 检查由确定性规则产生；LLM 语义评判写入独立的 `llm_review`，标记 `authoritative: false`，不进入 `checks`，不影响 `hard_pass`。
+
+**原因**：LLM judge 有波动、可能误判、可能调用失败，如果参与发布门禁，回归信号会变得不可复现。评测框架的可信度来自“门禁可重复”，语义能力用于降低人工复核成本。
+
+**实现保障**：评测语义评判的外层有异常隔离；monkeypatch reviewer 为持续 FAIL 时，硬门禁仍可通过（有集成测试覆盖）。
+
+## ADR-3 规则 DSL 使用点路径而非固定字段
+
+**决策**：`Rule(actual="fields.route", operator="eq", expected="route")` 从 `NormalizedTrace.as_mapping()` 读取；`expected` 指向用例 `expected` 中的路径，`value` 是常量。
+
+**原因**：不同项目的核心字段差异极大，写死字段会导致每接一个项目改一次 judge。点路径 + 有限操作符（eq/ne/contains/not_contains/max/min/in/exists/regex）能覆盖大部分确定性断言，同时保持可配置、可解释（`actual` / `expected` 会原样写入报告）。缺失路径统一返回哨兵，避免 `None` 与“不存在”混淆。
+
+## ADR-4 运行身份、manifest 与追加式恢复
+
+**决策**：每次 run 记录 adapter、suite、source、稳定执行配置，以及每个 case 规范化后的 SHA-256。恢复时：
+- 运行配置变化 → 拒绝；
+- 历史 case 缺失或被修改 → 拒绝；
+- 追加新 case → 允许，只执行新增部分；
+- 没有 manifest 的旧 run → 拒绝恢复。
+
+**原因**：断点恢复最容易产生的错误是“恢复时悄悄换了测试集或配置，把两次不同实验混成一次”。显式哈希校验把这类隐患变成启动前的硬错误。`run_identity` 单独标识被测 Agent 身份，`resume` 必须提供。
+
+## ADR-5 有界在途并发与分批落盘
+
+**决策**：线程池大小 = `min(workers, adapter.max_concurrency)`；同时在途任务不超过 `2 × workers`；每完成最多 32 条写一次 SQLite。
+
+**原因**：一次性提交全部 case 会让 Future 对象和结果占满内存；逐条提交又会放大锁与事务开销。有界窗口兼顾内存与吞吐，分批提交让崩溃时最多重跑一个批次。SQLite 开启 WAL 并设置 busy_timeout，结果写入与 run 锁解耦。
+
+## ADR-6 超时采用守护线程（已知边界）
+
+**决策**：单次 Agent 调用在守护线程中执行，主线程 `join(timeout)`，超时后抛出 `TimeoutError` 并计入该 case 的硬失败。
+
+**原因**：纯标准库下无法可靠杀死线程。这样至少保证框架不会因为单个卡死的调用阻塞整批评测，同时不引入进程池复杂度。
+
+**已知边界**：被放弃的线程可能继续运行直到自然返回；高隔离需求应使用独立进程或容器 Runner（列入 future work）。`RunContext.timeout_seconds` 也会传给适配器，便于 HTTP/SDK 侧真正取消请求。
+
+## ADR-7 指标统计：Wilson 区间与 pass@k
+
+**决策**：所有比例类指标附带 Wilson 95% 置信区间；多 trial 时使用无偏估计的 `pass@k = 1 - C(n-c,k)/C(n,k)` 与 `pass^k = C(c,k)/C(n,k)`。
+
+**原因**：小样本下直接用通过率容易过度自信（例如 3/3 和 300/300 不应被同等看待）；pass@k 是代码/Agent 采样评测的主流口径，`pass^k` 衡量稳定性（k 次全部成功），两者一起呈现“能力上限”与“可靠程度”。`pass_at_k` 在 `c > n-k` 时返回 1.0，避免浮点误差。
+
+## ADR-8 JSON 为事实源，Markdown 为视图
+
+**决策**：`results.json` 保存 run 信息、汇总指标与每个 case 的完整记录；`report.md` 只做渲染。`compare` 直接读取两份 `results.json`。
+
+**原因**：人工阅读与机器消费解耦；指标可以在不重跑 Agent 的情况下从记录重算；回归对比与 CI 门禁都只需要稳定 JSON 结构。
+
+## ADR-9 零运行时依赖 + 可选依赖分层
+
+**决策**：核心、规则、存储、报告、LLM 语义客户端全部使用标准库（`urllib` 调 OpenAI-compatible 接口）；只有真实 OpenAI Agents SDK 适配器需要可选依赖 `openai`，在构造时才导入。
+
+**原因**：降低安装与 CI 成本，保证“无 Key 可复现”；可选能力通过 `pip install -e ".[openai]"` 显式开启。
+
+## ADR-10 不做自动演化、容器与 Diff 选测试
+
+**决策**：当前版本聚焦“评测—门禁—回归对比”主链路，不内置自动 Prompt 演化、容器 Runner、Git diff 选测试。
+
+**原因**：这些能力会显著扩大攻击面与维护成本，且对单人作品集项目会稀释核心叙事。架构上预留了适配器与存储扩展点，后续可以按需叠加。

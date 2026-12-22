@@ -1,0 +1,260 @@
+"""Deterministic behavior-layer checks and opt-in tool-use presets."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+from typing import Any
+
+from .models import CheckResult, EvalCase, NormalizedTrace
+
+_TOOL_BEHAVIOR_KEYS = {
+    "required_tools",
+    "forbidden_tools",
+    "tool_order",
+    "max_tool_calls",
+    "no_tool_errors",
+    "expected_tool_calls",
+}
+
+
+def behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]:
+    constraints = case.metadata.get("system_constraints", {})
+    if constraints is None:
+        constraints = {}
+    if not isinstance(constraints, Mapping):
+        raise ValueError(f"case {case.case_id}: metadata.system_constraints must be an object")
+    events = trace.events
+    checks: list[CheckResult] = []
+
+    if "max_steps" in constraints:
+        limit = _non_negative_int(constraints["max_steps"], "system_constraints.max_steps")
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="max_steps",
+                passed=len(events) <= limit,
+                actual=len(events),
+                expected=limit,
+                message=f"steps {len(events)} / limit {limit}",
+                dimension="efficiency",
+            )
+        )
+
+    retries = sum(1 for event in events if "retry" in event.action.lower())
+    if "max_retries" in constraints:
+        limit = _non_negative_int(constraints["max_retries"], "system_constraints.max_retries")
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="max_retries",
+                passed=retries <= limit,
+                actual=retries,
+                expected=limit,
+                message=f"retries {retries} / limit {limit}",
+                dimension="efficiency",
+            )
+        )
+
+    latency = round(sum(float(event.duration_ms) for event in events), 2)
+    if "max_latency_ms" in constraints:
+        latency_limit = float(constraints["max_latency_ms"])
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="max_latency_ms",
+                passed=latency <= latency_limit,
+                actual=latency,
+                expected=latency_limit,
+                message=f"event latency {latency:.0f}ms / limit {latency_limit:.0f}ms",
+                dimension="efficiency",
+            )
+        )
+
+    max_repeats = _non_negative_int(
+        constraints.get("max_consecutive_repeats", 3),
+        "system_constraints.max_consecutive_repeats",
+    )
+    longest = 0
+    last: tuple[str, str] | None = None
+    current = 0
+    repeated: tuple[str, str] | None = None
+    for event in events:
+        key = (event.module, event.action)
+        current = current + 1 if key == last else 1
+        if current > longest:
+            longest, repeated = current, key
+        last = key
+    if longest > max_repeats:
+        module = repeated[0] if repeated else ""
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="candidate",
+                name="repeated_event",
+                passed=False,
+                actual=longest,
+                expected=max_repeats,
+                message=f"repeated module/action: {repeated}",
+                dimension="reliability",
+                suspected_modules=(module,) if module else (),
+            )
+        )
+
+    errors = Counter(event.module for event in events if not event.succeeded)
+    for module, count in errors.items():
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="candidate",
+                name=f"module_error:{module}",
+                passed=False,
+                actual=count,
+                expected=0,
+                message="trace contains module errors",
+                dimension="reliability",
+                suspected_modules=(module,),
+            )
+        )
+    return checks
+
+
+def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]:
+    raw = case.metadata.get("tool_behavior")
+    if raw is None:
+        return []
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"case {case.case_id}: metadata.tool_behavior must be an object")
+    unknown = set(raw) - _TOOL_BEHAVIOR_KEYS
+    if unknown:
+        raise ValueError(
+            f"case {case.case_id}: unknown tool_behavior key(s): {', '.join(sorted(map(str, unknown)))}"
+        )
+
+    required = _tool_names(raw, "required_tools", case)
+    forbidden = _tool_names(raw, "forbidden_tools", case)
+    order = _tool_names(raw, "tool_order", case)
+    expected_calls = _tool_names(raw, "expected_tool_calls", case)
+
+    calls = trace.tool_calls()
+    actual = [call.tool_name for call in calls]
+    checks: list[CheckResult] = []
+
+    if required is not None:
+        missing = [name for name in required if name not in actual]
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="required_tools",
+                passed=not missing,
+                actual=actual,
+                expected=required,
+                message=(
+                    "required tool call(s) missing: " + ", ".join(missing)
+                    if missing
+                    else "required tools observed"
+                ),
+                dimension="tool_use",
+            )
+        )
+    if forbidden is not None:
+        observed = [name for name in actual if name in forbidden]
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="forbidden_tools",
+                passed=not observed,
+                actual=actual,
+                expected=forbidden,
+                message=(
+                    "forbidden tool call(s): " + ", ".join(observed)
+                    if observed
+                    else "no forbidden tool calls"
+                ),
+                dimension="tool_use",
+            )
+        )
+    if order is not None:
+        cursor = 0
+        for name in actual:
+            if cursor < len(order) and name == order[cursor]:
+                cursor += 1
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="tool_order",
+                passed=cursor == len(order),
+                actual=actual,
+                expected=order,
+                message="expected tool order must appear as an ordered subsequence",
+                dimension="tool_use",
+            )
+        )
+    if "max_tool_calls" in raw:
+        limit = _non_negative_int(raw["max_tool_calls"], "tool_behavior.max_tool_calls")
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="max_tool_calls",
+                passed=len(actual) <= limit,
+                actual=len(actual),
+                expected=limit,
+                message=f"tool calls {len(actual)} / limit {limit}",
+                dimension="tool_use",
+            )
+        )
+    if "no_tool_errors" in raw:
+        if not isinstance(raw["no_tool_errors"], bool):
+            raise ValueError(f"case {case.case_id}: tool_behavior.no_tool_errors must be boolean")
+        if raw["no_tool_errors"]:
+            failed = [call.tool_name for call in calls if not call.succeeded]
+            checks.append(
+                CheckResult(
+                    layer="behavior",
+                    level="hard",
+                    name="no_tool_errors",
+                    passed=not failed,
+                    actual=failed,
+                    expected=[],
+                    message="tool calls must complete without errors",
+                    dimension="tool_use",
+                )
+            )
+    if expected_calls is not None:
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="tool_sequence",
+                passed=actual == expected_calls,
+                actual=actual,
+                expected=expected_calls,
+                message="observed tool sequence must equal expected_tool_calls",
+                dimension="tool_use",
+            )
+        )
+    return checks
+
+
+def _tool_names(raw: Mapping[str, Any], key: str, case: EvalCase) -> list[str] | None:
+    if key not in raw:
+        return None
+    items = raw[key]
+    if not isinstance(items, (list, tuple)) or any(
+        not isinstance(item, str) or not item.strip() for item in items
+    ):
+        raise ValueError(f"case {case.case_id}: tool_behavior.{key} must be a list of tool names")
+    return [item.strip() for item in items]
+
+
+def _non_negative_int(value: Any, name: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value

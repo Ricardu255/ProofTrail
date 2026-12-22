@@ -1,0 +1,240 @@
+"""JSON (source of truth) and Markdown report rendering."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+
+def write_run_artifacts(document: Mapping[str, Any], output_dir: str | Path) -> dict[str, Path]:
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    results_path = out / "results.json"
+    report_path = out / "report.md"
+    results_path.write_text(
+        json.dumps(document, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+    )
+    report_path.write_text(render_markdown(document), encoding="utf-8")
+    return {"results": results_path, "report": report_path}
+
+
+def _pct(value: float) -> str:
+    return f"{value * 100:.1f}%"
+
+
+def _ci(ci: Any) -> str:
+    if isinstance(ci, (list, tuple)) and len(ci) == 2:
+        return f"[{ci[0]:.2f}, {ci[1]:.2f}]"
+    return ""
+
+
+def render_markdown(document: Mapping[str, Any]) -> str:
+    run = document.get("run") or {}
+    summary = document.get("summary") or {}
+    results = document.get("results") or []
+
+    lines: list[str] = [
+        f"# Agent Evaluation Report — {run.get('run_id', 'unknown')}",
+        "",
+        f"- Adapter: `{run.get('adapter', 'unknown')}`",
+        f"- Suite: `{run.get('suite', 'unknown')}`",
+        f"- Source: `{run.get('source', 'unknown')}`",
+        f"- Status: **{run.get('status', 'unknown')}**",
+        f"- Cases: {summary.get('cases', 0)}",
+        f"- Hard failures: {run.get('hard_failures', 0)}",
+        f"- Soft/review warnings: {run.get('soft_warnings', 0)}",
+    ]
+    if run.get("run_identity"):
+        lines.append(f"- Run identity: `{run.get('run_identity')}`")
+    if run.get("framework_version"):
+        lines.append(f"- Framework version: `{run.get('framework_version')}`")
+
+    latency = summary.get("latency") or {}
+    agent_latency = latency.get("agent") or {}
+    wall_latency = latency.get("wall") or {}
+    tokens = summary.get("tokens") or {}
+    cost = summary.get("cost") or {}
+    tools = summary.get("tools") or {}
+    reliability = summary.get("reliability") or {}
+    sequence = tools.get("sequence_match") or {}
+
+    lines += [
+        "",
+        "## Headline metrics",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        (
+            f"| Task success rate | {_pct(float(summary.get('task_success_rate', 0.0)))} "
+            f"({summary.get('hard_passes', 0)}/{summary.get('cases', 0)}) "
+            f"95% CI {_ci(summary.get('task_success_ci95'))} |"
+        ),
+        f"| Soft / review warnings | {summary.get('soft_warning_total', 0)} |",
+        (
+            f"| Latency (agent events) | mean {agent_latency.get('mean_ms', 0)}ms, "
+            f"P50 {agent_latency.get('p50_ms', 0)}ms, P95 {agent_latency.get('p95_ms', 0)}ms |"
+        ),
+        (
+            f"| Latency (wall clock) | P50 {wall_latency.get('p50_ms', 0)}ms, "
+            f"P95 {wall_latency.get('p95_ms', 0)}ms |"
+        ),
+        (
+            f"| Tokens | input {tokens.get('input', 0)}, output {tokens.get('output', 0)}, "
+            f"avg/case {tokens.get('avg_total', 0)} |"
+        ),
+        f"| Estimated cost | total {cost.get('total', 0)} {cost.get('currency', '')}, avg/case {cost.get('avg', 0)} |",
+        (
+            f"| Tool usage | calls {tools.get('total_calls', 0)}, "
+            f"avg/case {tools.get('avg_calls_per_case', 0)}, error rate {_pct(float(tools.get('error_rate', 0.0)))} |"
+        ),
+        (
+            "| Tool sequence exact match | "
+            + (
+                f"{_pct(float(sequence.get('rate', 0.0)))} "
+                f"({sequence.get('matched', 0)}/{sequence.get('total', 1000 if sequence else 0)})"
+                if sequence.get("total")
+                else "n/a"
+            )
+            + " |"
+        ),
+    ]
+    for row in summary.get("pass_at_k") or []:
+        lines.append(
+            f"| pass@{row['k']} / pass^{row['k']} | "
+            f"{_pct(float(row['pass_at_k']))} / {_pct(float(row['pass_all_at_k']))} "
+            f"({row['cases']} cases) |"
+        )
+    if reliability.get("trial_agreement_rate") is not None:
+        lines.append(
+            f"| Trial success agreement | {_pct(float(reliability['trial_agreement_rate']))} |"
+        )
+    consistency = reliability.get("output_consistency")
+    if consistency:
+        lines.append(
+            f"| Output consistency checks | {_pct(float(consistency['pass_rate']))} "
+            f"({consistency['passed']}/{consistency['total']}) |"
+        )
+
+    dimension_stats = (summary.get("checks") or {}).get("by_dimension") or {}
+    lines += ["", "## Dimension breakdown", ""]
+    if dimension_stats:
+        lines += [
+            "| Dimension | Checks | Pass rate | Avg score | 95% CI |",
+            "| --- | ---: | ---: | ---: | --- |",
+        ]
+        for dimension, stats in dimension_stats.items():
+            lines.append(
+                f"| {dimension} | {stats['total']} | {_pct(float(stats['pass_rate']))} "
+                f"| {stats['avg_score']:.3f} | {_ci(stats.get('ci95'))} |"
+            )
+    else:
+        lines.append("_No deterministic checks recorded._")
+
+    check_stats = (summary.get("checks") or {}).get("by_check") or {}
+    if check_stats:
+        lines += ["", "### Check breakdown", "", "| Check | Passed | Pass rate |", "| --- | ---: | ---: |"]
+        for name, stats in check_stats.items():
+            lines.append(f"| `{name}` | {stats['passed']}/{stats['total']} | {_pct(float(stats['pass_rate']))} |")
+
+    scenarios = summary.get("scenarios") or {}
+    if scenarios:
+        lines += [
+            "",
+            "## Scenario statistics",
+            "",
+            "| Scenario | Cases | Pass rate | 95% CI | P95 latency | Avg tokens |",
+            "| --- | ---: | ---: | --- | ---: | ---: |",
+        ]
+        for scenario, stats in scenarios.items():
+            lines.append(
+                f"| {scenario} | {stats['cases']} | {_pct(float(stats['pass_rate']))} "
+                f"| {_ci(stats.get('ci95'))} | {stats['p95_latency_ms']}ms | {stats['avg_tokens']} |"
+            )
+
+    semantic = summary.get("semantic_advisory") or {}
+    if semantic:
+        lines += [
+            "",
+            "## Semantic advisory (non-authoritative)",
+            "",
+            "| Criterion | Judged | Pass rate | Avg score |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+        for name, stats in semantic.items():
+            lines.append(
+                f"| {name} | {stats['judged']} | {_pct(float(stats['pass_rate']))} "
+                f"| {stats['avg_score']:.3f} |"
+            )
+
+    modules: Counter[str] = Counter()
+    failure_lines: list[str] = []
+    review_lines: list[str] = []
+    for record in results:
+        case_id = (record.get("case") or {}).get("case_id", "?")
+        scenario = (record.get("case") or {}).get("scenario", "default")
+        failed_checks = [c for c in record.get("checks", []) if not c.get("passed")]
+        for check in failed_checks:
+            modules.update(check.get("suspected_modules") or [])
+        if not record.get("hard_pass"):
+            details = "; ".join(
+                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
+                for c in failed_checks
+            )
+            failure_lines.append(
+                f"- `{case_id}` ({scenario}): {details or record.get('error') or 'failed'}"
+            )
+        soft_failed = [
+            c
+            for c in failed_checks
+            if c.get("level") in {"soft", "candidate"}
+        ]
+        if soft_failed:
+            details = "; ".join(
+                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
+                for c in soft_failed
+            )
+            review_lines.append(f"- `{case_id}` ({scenario}): {details}")
+
+    lines += ["", "## Failed cases", ""]
+    lines.extend(failure_lines or ["- None"])
+    lines += ["", "## Soft / review candidates", ""]
+    lines.extend(review_lines or ["- None"])
+    lines += ["", "## Suspected modules", ""]
+    lines.extend([f"- `{name}`: {count}" for name, count in modules.most_common()] or ["- None"])
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_compare(comparison: Mapping[str, Any]) -> str:
+    lines = [
+        f"# Comparison: {comparison.get('baseline_run_id')} → {comparison.get('candidate_run_id')}",
+        "",
+        f"- Verdict: **{comparison.get('verdict')}**",
+        f"- Hard-pass regressions: {len(comparison.get('regressions') or [])}",
+        f"- Improvements: {len(comparison.get('improvements') or [])}",
+        f"- Added / removed cases: {len(comparison.get('added') or [])} / {len(comparison.get('removed') or [])}",
+        "",
+        "## Metric deltas",
+        "",
+        "| Metric | Delta |",
+        "| --- | ---: |",
+    ]
+    for metric, delta in (comparison.get("metric_deltas") or {}).items():
+        lines.append(f"| {metric} | {delta:+.4f} |")
+    lines += ["", "## Dimension pass-rate deltas", ""]
+    dims = comparison.get("dimension_deltas") or {}
+    if dims:
+        lines += ["| Dimension | Delta |", "| --- | ---: |"]
+        for dim, delta in dims.items():
+            lines.append(f"| {dim} | {delta:+.4f} |")
+    else:
+        lines.append("- None")
+    for label, key in (("Regressions", "regressions"), ("Improvements", "improvements")):
+        lines += ["", f"## {label}", ""]
+        items = comparison.get(key) or []
+        lines.extend([f"- `{case_id}`" for case_id in items] or ["- None"])
+    lines.append("")
+    return "\n".join(lines)

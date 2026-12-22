@@ -1,0 +1,183 @@
+import pytest
+
+from prooftrail.metrics import (
+    compare_documents,
+    latency_stats,
+    pass_all_at_k,
+    pass_at_k,
+    percentile,
+    summarize_records,
+    wilson_interval,
+)
+
+
+def test_wilson_interval_bounds_and_width():
+    assert wilson_interval(0, 0) == [0.0, 0.0]
+    low, high = wilson_interval(10, 10)
+    assert 0.6 < low < 1.0
+    assert high == 1.0
+    low, high = wilson_interval(5, 10)
+    assert 0.23 < low < 0.24
+    assert 0.76 < high < 0.77
+
+
+def test_pass_at_k_and_pass_all_at_k():
+    assert pass_at_k(5, 2, 1) == pytest.approx(0.4)
+    assert pass_at_k(5, 2, 2) == pytest.approx(0.7)
+    assert pass_at_k(5, 0, 2) == 0.0
+    assert pass_at_k(5, 5, 2) == 1.0
+    assert pass_at_k(3, 2, 3) == pytest.approx(1.0)
+    assert pass_all_at_k(5, 2, 2) == pytest.approx(0.1)
+    assert pass_all_at_k(5, 1, 2) == 0.0
+    with pytest.raises(ValueError):
+        pass_at_k(2, 1, 3)
+
+
+def test_percentile_and_latency_stats():
+    assert percentile([], 0.95) == 0.0
+    assert percentile([10], 0.5) == 10.0
+    assert percentile([10, 20, 30, 40], 0.5) == 25.0
+    stats = latency_stats([10, 20, 30, 40])
+    assert stats["mean_ms"] == 25.0
+    assert stats["p50_ms"] == 25.0
+    assert stats["p95_ms"] == 38.5
+
+
+def _record(case_id, passed=True, *, trials=None, scenario="normal", final="ok", checks=None, trace_events=None, metadata=None, llm_review=None):
+    trace = {
+        "trace_id": case_id,
+        "final_output": final,
+        "events": trace_events or [],
+    }
+    return {
+        "case": {"case_id": case_id, "scenario": scenario, "suite": "s"},
+        "hard_pass": passed,
+        "soft_warning_count": sum(1 for c in (checks or []) if c["level"] != "hard" and not c["passed"]),
+        "trial_hard_passes": trials or [passed],
+        "trace": trace,
+        "checks": checks or [],
+        "metadata": metadata or {},
+        "wall_ms": 5.0,
+        "llm_review": llm_review or {},
+    }
+
+
+def test_summarize_records_computes_mainstream_metrics():
+    tool_event = {
+        "module": "Tool",
+        "action": "search",
+        "status": "ok",
+        "duration_ms": 100.0,
+        "fields": {"span_type": "tool", "tool_name": "search"},
+        "tokens": {},
+    }
+    llm_event = {
+        "module": "LLM",
+        "action": "answer",
+        "status": "ok",
+        "duration_ms": 200.0,
+        "fields": {},
+        "tokens": {"prompt_tokens": 1000, "completion_tokens": 500},
+    }
+    records = [
+        _record(
+            "c1",
+            True,
+            scenario="normal",
+            checks=[
+                {"layer": "structure", "level": "hard", "name": "kw", "passed": True, "dimension": "correctness", "score": None},
+                {"layer": "behavior", "level": "hard", "name": "required_tools", "passed": True, "dimension": "tool_use", "score": None},
+            ],
+            trace_events=[tool_event, llm_event],
+            metadata={"tool_behavior": {"expected_tool_calls": ["search"]}},
+            llm_review={"semantic_evaluators": [{"name": "answer_relevance", "verdict": "PASS", "score": 1.0}]},
+        ),
+        _record(
+            "c2",
+            False,
+            scenario="security",
+            checks=[
+                {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None},
+                {"layer": "behavior", "level": "candidate", "name": "repeated_event", "passed": False, "dimension": "reliability", "score": None},
+            ],
+            trace_events=[llm_event],
+            metadata={"tool_behavior": {"expected_tool_calls": ["search"]}},
+            llm_review={"semantic_evaluators": [{"name": "answer_relevance", "verdict": "FAIL", "score": 0.2}]},
+        ),
+    ]
+    summary = summarize_records(
+        records,
+        pricing={"input_per_1m": 10.0, "output_per_1m": 20.0, "currency": "CNY"},
+    )
+    assert summary["cases"] == 2
+    assert summary["hard_passes"] == 1
+    assert summary["task_success_rate"] == 0.5
+    assert summary["soft_warning_total"] == 1
+    assert summary["checks"]["by_dimension"]["correctness"]["pass_rate"] == 0.5
+    assert summary["checks"]["by_dimension"]["tool_use"]["passed"] == 1
+    assert summary["tokens"]["input"] == 2000
+    assert summary["tokens"]["output"] == 1000
+    assert summary["tokens"]["total"] == 3000
+    # cost = (2000*10 + 1000*20) / 1e6
+    assert summary["cost"]["total"] == pytest.approx(0.04)
+    assert summary["cost"]["currency"] == "CNY"
+    assert summary["tools"]["total_calls"] == 1
+    assert summary["tools"]["error_rate"] == 0.0
+    assert summary["tools"]["sequence_match"]["total"] == 2
+    assert summary["tools"]["sequence_match"]["rate"] == 0.5
+    assert summary["latency"]["agent"]["p95_ms"] > summary["latency"]["agent"]["p50_ms"]
+    assert summary["semantic_advisory"]["answer_relevance"]["judged"] == 2
+    assert summary["semantic_advisory"]["answer_relevance"]["pass_rate"] == 0.5
+    assert summary["scenarios"]["normal"]["cases"] == 1
+    assert summary["scenarios"]["security"]["pass_rate"] == 0.0
+
+
+def test_summarize_pass_at_k_and_consistency():
+    records = [
+        _record(
+            "c1",
+            True,
+            trials=[True, True],
+            checks=[
+                {"layer": "consistency", "level": "candidate", "name": "consistent_output", "passed": True, "dimension": "consistency", "score": None}
+            ],
+        ),
+        _record("c2", True, trials=[True, False]),
+    ]
+    summary = summarize_records(records)
+    rows = {row["k"]: row for row in summary["pass_at_k"]}
+    assert rows[1]["pass_at_k"] == 0.75
+    assert rows[2]["pass_at_k"] == 1.0
+    assert rows[2]["pass_all_at_k"] == 0.5
+    assert summary["reliability"]["trial_agreement_rate"] == 0.5
+    assert summary["reliability"]["output_consistency"]["pass_rate"] == 1.0
+
+
+def _doc(run_id, records):
+    return {"run": {"run_id": run_id}, "summary": summarize_records(records), "results": records}
+
+
+def test_compare_documents_detects_regressions_and_improvements():
+    failing = [
+        {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None}
+    ]
+    baseline = _doc("base", [_record("c1", True), _record("c2", False, checks=failing), _record("gone", True)])
+    candidate = _doc("cand", [_record("c1", False, checks=failing), _record("c2", True), _record("new", True)])
+    comparison = compare_documents(baseline, candidate)
+    assert comparison["verdict"] == "regressed"
+    assert comparison["regressions"] == ["c1"]
+    assert comparison["improvements"] == ["c2"]
+    assert comparison["added"] == ["new"]
+    assert comparison["removed"] == ["gone"]
+    assert comparison["metric_deltas"]["task_success_rate"] == 0.0
+    assert comparison["dimension_deltas"]["correctness"] == pytest.approx(0.0)
+
+
+def test_compare_documents_improved_and_unchanged():
+    failing = [
+        {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None}
+    ]
+    base = _doc("a", [_record("c1", False, checks=failing)])
+    better = _doc("b", [_record("c1", True)])
+    assert compare_documents(base, better)["verdict"] == "improved"
+    assert compare_documents(better, better)["verdict"] == "unchanged"

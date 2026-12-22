@@ -1,0 +1,37 @@
+"""Agent evaluation harness public API."""
+
+from ._version import __version__
+from .adapters.mock import make_replay_adapter
+from .datasets import case_manifest, load_adapter, load_cases
+from .engine import EvaluationEngine
+from .models import (
+    CaseResult,
+    CheckResult,
+    EvalCase,
+    NormalizedTrace,
+    ProjectAdapter,
+    Rule,
+    RunContext,
+    TraceEvent,
+)
+from .semantic import evaluate_semantics
+from .store import ResultStore
+
+__all__ = [
+    "__version__",
+    "EvalCase",
+    "TraceEvent",
+    "NormalizedTrace",
+    "Rule",
+    "CheckResult",
+    "CaseResult",
+    "RunContext",
+    "ProjectAdapter",
+    "EvaluationEngine",
+    "ResultStore",
+    "load_cases",
+    "load_adapter",
+    "case_manifest",
+    "make_replay_adapter",
+    "evaluate_semantics",
+]

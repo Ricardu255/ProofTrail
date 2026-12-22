@@ -1,0 +1,135 @@
+{
+  "framework_version": "0.1.0",
+  "generated_at": "2026-12-22T08:29:59.936988+00:00",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "command": "python scripts/verify_evidence.py --output evidence/verified-results.json",
+  "api_key_required": false,
+  "all_passed": true,
+  "checks": [
+    {
+      "name": "smoke_suite",
+      "passed": true,
+      "details": {
+        "status": "passed",
+        "cases": 9,
+        "hard_failures": 0,
+        "soft_warnings": 1,
+        "task_success_rate": 1.0,
+        "task_success_ci95": [
+          0.7009,
+          1.0
+        ],
+        "pass_at_k": [
+          {
+            "k": 1,
+            "cases": 9,
+            "pass_at_k": 1.0,
+            "pass_all_at_k": 1.0
+          },
+          {
+            "k": 2,
+            "cases": 1,
+            "pass_at_k": 1.0,
+            "pass_all_at_k": 1.0
+          }
+        ],
+        "tools": {
+          "total_calls": 11,
+          "avg_calls_per_case": 1.222,
+          "error_rate": 0.0909,
+          "sequence_match": {
+            "total": 9,
+            "matched": 9,
+            "rate": 1.0
+          }
+        },
+        "dimensions": {
+          "consistency": {
+            "total": 2,
+            "pass_rate": 1.0
+          },
+          "correctness": {
+            "total": 9,
+            "pass_rate": 1.0
+          },
+          "efficiency": {
+            "total": 21,
+            "pass_rate": 1.0
+          },
+          "grounding": {
+            "total": 9,
+            "pass_rate": 1.0
+          },
+          "observability": {
+            "total": 18,
+            "pass_rate": 1.0
+          },
+          "reliability": {
+            "total": 1,
+            "pass_rate": 0.0
+          },
+          "tool_use": {
+            "total": 34,
+            "pass_rate": 1.0
+          }
+        }
+      }
+    },
+    {
+      "name": "concurrency_and_retry",
+      "passed": true,
+      "details": {
+        "cases": 120,
+        "hard_failures": 2,
+        "transient_recovered": 9,
+        "permanent_failures_recorded": 2,
+        "max_active": 8,
+        "workers": 8,
+        "elapsed_seconds": 0.071,
+        "throughput_cases_per_second": 1680.5
+      }
+    },
+    {
+      "name": "release_gating",
+      "passed": true,
+      "details": {
+        "status": "failed",
+        "stages_executed": [
+          "regression",
+          "smoke"
+        ],
+        "full_ran": false
+      }
+    },
+    {
+      "name": "resume_integrity",
+      "passed": true,
+      "details": {
+        "resumed_cases": 2,
+        "completed_case_reused": true,
+        "new_case_executed": true,
+        "tampered_dataset_rejected": true,
+        "changed_identity_rejected": true
+      }
+    },
+    {
+      "name": "semantic_advisory_isolation",
+      "passed": true,
+      "details": {
+        "hard_pass": true,
+        "authoritative": false,
+        "advisory_verdict": "FAIL",
+        "deterministic_checks": 2
+      }
+    },
+    {
+      "name": "pytest",
+      "passed": true,
+      "details": {
+        "returncode": 0,
+        "summary": "79 passed in 1.01s"
+      }
+    }
+  ]
+}

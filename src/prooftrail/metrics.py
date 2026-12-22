@@ -1,0 +1,391 @@
+"""Mainstream evaluation metrics: task success, pass@k, tool use, latency, tokens/cost.
+
+All aggregation functions operate on JSON-serializable case result records produced
+by :meth:`prooftrail.models.CaseResult.to_record`.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+DEFAULT_PRICING = {"input_per_1m": 0.0, "output_per_1m": 0.0, "currency": "USD"}
+
+
+def wilson_interval(successes: int, total: int, z: float = 1.959963984540054) -> list[float]:
+    """95% Wilson score interval for a binomial proportion."""
+    if total <= 0:
+        return [0.0, 0.0]
+    rate = successes / total
+    denominator = 1 + z * z / total
+    centre = rate + z * z / (2 * total)
+    margin = z * math.sqrt((rate * (1 - rate) + z * z / (4 * total)) / total)
+    return [round(max(0.0, (centre - margin) / denominator), 4), round(min(1.0, (centre + margin) / denominator), 4)]
+
+
+def pass_at_k(n: int, c: int, k: int) -> float:
+    """Unbiased estimator of pass@k given n samples and c correct samples."""
+    if n <= 0 or c < 0 or k <= 0 or n < k:
+        raise ValueError("pass_at_k requires n >= k >= 1 and 0 <= c <= n")
+    c = min(c, n)
+    if n - c < k:
+        return 1.0
+    return 1.0 - math.comb(n - c, k) / math.comb(n, k)
+
+
+def pass_all_at_k(n: int, c: int, k: int) -> float:
+    """Probability that all k sampled attempts pass (pass^k / reliability)."""
+    if n <= 0 or c < 0 or k <= 0 or n < k:
+        raise ValueError("pass_all_at_k requires n >= k >= 1 and 0 <= c <= n")
+    c = min(c, n)
+    if c < k:
+        return 0.0
+    return math.comb(c, k) / math.comb(n, k)
+
+
+def percentile(values: Sequence[float], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return round(float(ordered[0]), 2)
+    rank = (len(ordered) - 1) * p
+    lower = math.floor(rank)
+    upper = math.ceil(rank)
+    if lower == upper:
+        return round(float(ordered[lower]), 2)
+    weight = rank - lower
+    return round(ordered[lower] * (1 - weight) + ordered[upper] * weight, 2)
+
+
+def latency_stats(values: Sequence[float]) -> dict[str, float]:
+    if not values:
+        return {"mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0}
+    return {
+        "mean_ms": round(sum(values) / len(values), 2),
+        "p50_ms": percentile(values, 0.50),
+        "p95_ms": percentile(values, 0.95),
+    }
+
+
+def _aggregate(entries: Iterable[tuple[bool, float]]) -> dict[str, Any]:
+    items = list(entries)
+    total = len(items)
+    passed = sum(1 for ok, _ in items if ok)
+    avg_score = round(sum(score for _, score in items) / total, 4) if total else 0.0
+    return {
+        "total": total,
+        "passed": passed,
+        "pass_rate": round(passed / total, 4) if total else 0.0,
+        "ci95": wilson_interval(passed, total),
+        "avg_score": avg_score,
+    }
+
+
+def _iter_tool_calls(trace: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    if not trace:
+        return []
+    calls = []
+    for event in trace.get("events", []):
+        fields = event.get("fields") or {}
+        span_type = fields.get("span_type") or fields.get("kind")
+        if span_type == "tool" or event.get("module") in {"Tool", "OpenAITool"} or fields.get("tool_name"):
+            calls.append(event)
+    return calls
+
+
+def _event_succeeded(event: Mapping[str, Any]) -> bool:
+    status = str(event.get("status") or "ok").lower()
+    return not event.get("error") and status not in {"error", "failed", "failure"}
+
+
+def _event_tokens(event: Mapping[str, Any]) -> tuple[int, int]:
+    tokens = event.get("tokens") or {}
+    prompt = int(tokens.get("prompt_tokens", tokens.get("input_tokens", 0)) or 0)
+    completion = int(tokens.get("completion_tokens", tokens.get("output_tokens", 0)) or 0)
+    return prompt, completion
+
+
+def summarize_records(
+    records: Sequence[Mapping[str, Any]],
+    pricing: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute the full metric summary for a run's case result records."""
+    price: dict[str, Any] = dict(DEFAULT_PRICING)
+    if pricing:
+        price.update(pricing)
+
+    total = len(records)
+    hard_passes = sum(1 for record in records if record.get("hard_pass"))
+    soft_warnings = sum(int(record.get("soft_warning_count", 0)) for record in records)
+
+    by_dimension: dict[str, list[tuple[bool, float]]] = defaultdict(list)
+    by_layer: dict[str, list[tuple[bool, float]]] = defaultdict(list)
+    by_check: dict[str, list[tuple[bool, float]]] = defaultdict(list)
+    for record in records:
+        for check in record.get("checks", []):
+            passed = bool(check.get("passed"))
+            score = check.get("score")
+            score_value = float(score) if score is not None else (1.0 if passed else 0.0)
+            by_dimension[check.get("dimension", "general")].append((passed, score_value))
+            by_layer[check.get("layer", "unknown")].append((passed, score_value))
+            by_check[f"{check.get('layer', 'unknown')}/{check.get('name', '?')}"].append(
+                (passed, score_value)
+            )
+
+    # Task success / pass@k over trials.
+    max_trials = 1
+    trial_outcomes: list[list[bool]] = []
+    for record in records:
+        outcomes = [bool(value) for value in record.get("trial_hard_passes") or [record.get("hard_pass")]]
+        trial_outcomes.append(outcomes)
+        max_trials = max(max_trials, len(outcomes))
+    pass_k_rows = []
+    for k in range(1, max_trials + 1):
+        eligible = [outcomes for outcomes in trial_outcomes if len(outcomes) >= k]
+        if not eligible:
+            continue
+        pass_k = sum(pass_at_k(len(o), sum(o), k) for o in eligible) / len(eligible)
+        all_k = sum(pass_all_at_k(len(o), sum(o), k) for o in eligible) / len(eligible)
+        pass_k_rows.append(
+            {"k": k, "cases": len(eligible), "pass_at_k": round(pass_k, 4), "pass_all_at_k": round(all_k, 4)}
+        )
+
+    event_latencies: list[float] = []
+    wall_latencies: list[float] = []
+    input_tokens = 0
+    output_tokens = 0
+    total_tool_calls = 0
+    failed_tool_calls = 0
+    sequence_expected = 0
+    sequence_matched = 0
+    aggregate_events = 0
+
+    for record in records:
+        trace = record.get("trace") or {}
+        events = trace.get("events", [])
+        aggregate_events += len(events)
+        event_latencies.append(sum(float(event.get("duration_ms", 0.0)) for event in events))
+        wall_latencies.append(float(record.get("wall_ms", 0.0)))
+        for event in events:
+            prompt, completion = _event_tokens(event)
+            input_tokens += prompt
+            output_tokens += completion
+        calls = _iter_tool_calls(trace)
+        total_tool_calls += len(calls)
+        failed_tool_calls += sum(1 for call in calls if not _event_succeeded(call))
+        behavior = (record.get("metadata") or {}).get("tool_behavior") or {}
+        expected_calls = behavior.get("expected_tool_calls")
+        if isinstance(expected_calls, list):
+            sequence_expected += 1
+            actual = []
+            for call in calls:
+                fields = call.get("fields") or {}
+                actual.append(str(fields.get("tool_name") or call.get("action")))
+            if actual == [str(item) for item in expected_calls]:
+                sequence_matched += 1
+
+    tokens_total = input_tokens + output_tokens
+    input_price = float(price.get("input_per_1m", 0.0))
+    output_price = float(price.get("output_per_1m", 0.0))
+    cost_total = (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+
+    # Trial reliability and semantic advisory scores.
+    multi_trial = [outcomes for outcomes in trial_outcomes if len(outcomes) > 1]
+    agreement = None
+    if multi_trial:
+        agreement = round(
+            sum(1 for outcomes in multi_trial if len(set(outcomes)) == 1) / len(multi_trial), 4
+        )
+    consistency_entries = [
+        (bool(check.get("passed")), 1.0 if check.get("passed") else 0.0)
+        for record in records
+        for check in record.get("checks", [])
+        if check.get("layer") == "consistency"
+    ]
+
+    semantic_entries: dict[str, list[tuple[bool, float, str]]] = defaultdict(list)
+    for record in records:
+        review = record.get("llm_review") or {}
+        for row in review.get("semantic_evaluators", []) or []:
+            verdict = str(row.get("verdict") or "UNKNOWN")
+            score = row.get("score")
+            semantic_entries[str(row.get("name") or "?")].append(
+                (
+                    verdict == "PASS",
+                    float(score) if score is not None else 0.0,
+                    verdict,
+                )
+            )
+    semantic: dict[str, Any] = {}
+    for name, rows in semantic_entries.items():
+        scored = [row for row in rows if row[2] != "SKIPPED"]
+        semantic[name] = {
+            "total": len(rows),
+            "judged": len(scored),
+            "passed": sum(1 for row in scored if row[0]),
+            "pass_rate": round(sum(1 for row in scored if row[0]) / len(scored), 4) if scored else 0.0,
+            "avg_score": round(sum(row[1] for row in scored) / len(scored), 4) if scored else 0.0,
+        }
+
+    scenarios: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for record in records:
+        scenarios[str((record.get("case") or {}).get("scenario", "default"))].append(record)
+
+    return {
+        "cases": total,
+        "hard_passes": hard_passes,
+        "task_success_rate": round(hard_passes / total, 4) if total else 0.0,
+        "task_success_ci95": wilson_interval(hard_passes, total),
+        "soft_warning_total": soft_warnings,
+        "pass_at_k": pass_k_rows,
+        "checks": {
+            "total": sum(len(values) for values in by_check.values()),
+            "by_dimension": {key: _aggregate(values) for key, values in sorted(by_dimension.items())},
+            "by_layer": {key: _aggregate(values) for key, values in sorted(by_layer.items())},
+            "by_check": {key: _aggregate(values) for key, values in sorted(by_check.items())},
+        },
+        "latency": {
+            "agent": latency_stats(event_latencies),
+            "wall": latency_stats(wall_latencies),
+        },
+        "tokens": {
+            "input": input_tokens,
+            "output": output_tokens,
+            "total": tokens_total,
+            "avg_total": round(tokens_total / total, 2) if total else 0.0,
+        },
+        "cost": {
+            "total": round(cost_total, 6),
+            "avg": round(cost_total / total, 6) if total else 0.0,
+            "currency": str(price.get("currency", "USD")),
+        },
+        "tools": {
+            "total_calls": total_tool_calls,
+            "avg_calls_per_case": round(total_tool_calls / total, 3) if total else 0.0,
+            "error_rate": round(failed_tool_calls / total_tool_calls, 4) if total_tool_calls else 0.0,
+            "sequence_match": {
+                "total": sequence_expected,
+                "matched": sequence_matched,
+                "rate": round(sequence_matched / sequence_expected, 4) if sequence_expected else None,
+            },
+        },
+        "reliability": {
+            "max_trials": max_trials,
+            "trial_agreement_rate": agreement,
+            "output_consistency": (
+                _aggregate(consistency_entries) if consistency_entries else None
+            ),
+        },
+        "semantic_advisory": semantic,
+        "events_total": aggregate_events,
+        "scenarios": {
+            scenario: _scenario_summary(items) for scenario, items in sorted(scenarios.items())
+        },
+    }
+
+
+def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    total = len(records)
+    passes = sum(1 for record in records if record.get("hard_pass"))
+    latencies = []
+    tokens = 0
+    for record in records:
+        trace = record.get("trace") or {}
+        latencies.append(sum(float(e.get("duration_ms", 0.0)) for e in trace.get("events", [])))
+        for event in trace.get("events", []):
+            prompt, completion = _event_tokens(event)
+            tokens += prompt + completion
+    return {
+        "cases": total,
+        "hard_passes": passes,
+        "pass_rate": round(passes / total, 4) if total else 0.0,
+        "ci95": wilson_interval(passes, total),
+        "p95_latency_ms": latency_stats(latencies)["p95_ms"],
+        "avg_tokens": round(tokens / total, 2) if total else 0.0,
+    }
+
+
+def compare_documents(
+    baseline: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Compare two run documents written by the report layer (``results.json``)."""
+    base_summary = baseline.get("summary") or {}
+    cand_summary = candidate.get("summary") or {}
+    base_results = baseline.get("results") or []
+    cand_results = candidate.get("results") or []
+
+    base_cases = {r["case"]["case_id"]: r for r in base_results}
+    cand_cases = {r["case"]["case_id"]: r for r in cand_results}
+
+    regressions: list[str] = []
+    improvements: list[str] = []
+    added: list[str] = []
+    removed: list[str] = []
+    unchanged = 0
+    for case_id in sorted(set(base_cases) | set(cand_cases)):
+        if case_id not in base_cases:
+            added.append(case_id)
+        elif case_id not in cand_cases:
+            removed.append(case_id)
+        else:
+            before = bool(base_cases[case_id].get("hard_pass"))
+            after = bool(cand_cases[case_id].get("hard_pass"))
+            if before and not after:
+                regressions.append(case_id)
+            elif not before and after:
+                improvements.append(case_id)
+            else:
+                unchanged += 1
+
+    task_rate_before = float(base_summary.get("task_success_rate", 0.0))
+    task_rate_after = float(cand_summary.get("task_success_rate", 0.0))
+    metric_deltas = {
+        "task_success_rate": round(task_rate_after - task_rate_before, 4),
+        "p95_latency_ms": round(
+            float((cand_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0))
+            - float((base_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
+            2,
+        ),
+        "avg_tokens": round(
+            float((cand_summary.get("tokens") or {}).get("avg_total", 0.0))
+            - float((base_summary.get("tokens") or {}).get("avg_total", 0.0)),
+            2,
+        ),
+        "avg_cost": round(
+            float((cand_summary.get("cost") or {}).get("avg", 0.0))
+            - float((base_summary.get("cost") or {}).get("avg", 0.0)),
+            6,
+        ),
+        "soft_warning_total": int(cand_summary.get("soft_warning_total", 0))
+        - int(base_summary.get("soft_warning_total", 0)),
+    }
+
+    base_dims = (base_summary.get("checks") or {}).get("by_dimension") or {}
+    cand_dims = (cand_summary.get("checks") or {}).get("by_dimension") or {}
+    dimension_deltas: dict[str, float] = {}
+    for dim in sorted(set(base_dims) | set(cand_dims)):
+        base_rate = float((base_dims.get(dim) or {}).get("pass_rate", 0.0))
+        cand_rate = float((cand_dims.get(dim) or {}).get("pass_rate", 0.0))
+        dimension_deltas[dim] = round(cand_rate - base_rate, 4)
+
+    if regressions or metric_deltas["task_success_rate"] < 0:
+        verdict = "regressed"
+    elif improvements or metric_deltas["task_success_rate"] > 0:
+        verdict = "improved"
+    else:
+        verdict = "unchanged"
+    return {
+        "verdict": verdict,
+        "baseline_run_id": (baseline.get("run") or {}).get("run_id"),
+        "candidate_run_id": (candidate.get("run") or {}).get("run_id"),
+        "metric_deltas": metric_deltas,
+        "dimension_deltas": dimension_deltas,
+        "regressions": regressions,
+        "improvements": improvements,
+        "added": added,
+        "removed": removed,
+        "unchanged": unchanged,
+    }

@@ -1,0 +1,2 @@
+{"id":"echo-001","scenario":"direct","input":{"message":"hello"},"expected":{"route":"ECHO"}}
+{"id":"echo-002","scenario":"direct","input":{"message":"world"},"expected":{"route":"ECHO"}}

@@ -1,0 +1,135 @@
+import pytest
+
+from prooftrail.behavior import behavior_checks, tool_behavior_checks
+from prooftrail.models import EvalCase, NormalizedTrace, TraceEvent
+
+
+def _tool(name, ok=True, duration=10.0, module="Tool"):
+    return TraceEvent(
+        module=module,
+        action=name,
+        status="ok" if ok else "error",
+        duration_ms=duration,
+        error=None if ok else "failed",
+        fields={"span_type": "tool", "tool_name": name},
+    )
+
+
+def _llm(name="answer", duration=5.0):
+    return TraceEvent(module="LLM", action=name, duration_ms=duration)
+
+
+def _trace(*events):
+    return NormalizedTrace(trace_id="t", final_output="ok", events=tuple(events))
+
+
+def test_behavior_constraints_pass_and_fail():
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "system_constraints": {
+                "max_steps": 3,
+                "max_retries": 0,
+                "max_latency_ms": 500,
+            }
+        },
+    )
+    passing = _trace(_llm(), _tool("a", duration=100.0))
+    checks = {check.name: check for check in behavior_checks(case, passing)}
+    assert checks["max_steps"].passed
+    assert checks["max_retries"].passed
+    assert checks["max_latency_ms"].passed
+    assert checks["max_latency_ms"].actual == 105.0
+
+    failing = _trace(_tool("a", duration=600.0), _llm("retry"), _llm("b"), _llm("c"))
+    checks = {check.name: check for check in behavior_checks(case, failing)}
+    assert not checks["max_steps"].passed
+    assert not checks["max_retries"].passed
+    assert not checks["max_latency_ms"].passed
+
+
+def test_behavior_emits_candidate_checks_for_repeats_and_errors():
+    case = EvalCase(case_id="c", metadata={"system_constraints": {"max_consecutive_repeats": 1}})
+    trace = _trace(_tool("a"), _tool("a"), _tool("b", ok=False))
+    checks = {check.name: check for check in behavior_checks(case, trace)}
+    assert not checks["repeated_event"].passed
+    assert checks["repeated_event"].level == "candidate"
+    assert checks["repeated_event"].suspected_modules == ("Tool",)
+    assert not checks["module_error:Tool"].passed
+    assert checks["module_error:Tool"].level == "candidate"
+
+
+def test_behavior_rejects_malformed_constraints():
+    case = EvalCase(case_id="c", metadata={"system_constraints": {"max_steps": "3"}})
+    with pytest.raises(ValueError):
+        behavior_checks(case, _trace(_llm()))
+
+
+def test_tool_behavior_presets():
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "tool_behavior": {
+                "required_tools": ["read", "calc"],
+                "forbidden_tools": ["delete"],
+                "tool_order": ["read", "calc"],
+                "max_tool_calls": 2,
+                "no_tool_errors": True,
+                "expected_tool_calls": ["read", "calc"],
+            }
+        },
+    )
+    trace = _trace(_tool("read"), _tool("calc"))
+    checks = {check.name: check for check in tool_behavior_checks(case, trace)}
+    assert all(check.passed for check in checks.values())
+    assert {check.dimension for check in checks.values()} == {"tool_use"}
+
+
+def test_tool_behavior_detects_violations():
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "tool_behavior": {
+                "required_tools": ["read", "calc"],
+                "forbidden_tools": ["delete"],
+                "tool_order": ["calc", "read"],
+                "max_tool_calls": 2,
+                "no_tool_errors": True,
+                "expected_tool_calls": ["read", "calc"],
+            }
+        },
+    )
+    trace = _trace(_tool("read"), _tool("delete", ok=False))
+    checks = {check.name: check for check in tool_behavior_checks(case, trace)}
+    assert not checks["required_tools"].passed
+    assert "calc" in checks["required_tools"].message
+    assert not checks["forbidden_tools"].passed
+    assert not checks["tool_order"].passed
+    assert not checks["no_tool_errors"].passed
+    assert not checks["tool_sequence"].passed
+    assert checks["max_tool_calls"].passed
+
+
+def test_tool_behavior_accepts_openai_style_tool_events():
+    trace = _trace(
+        TraceEvent(module="OpenAITool", action="search", fields={"tool_name": "search"}),
+        TraceEvent(module="custom", action="anything", fields={"kind": "tool", "tool_name": "calc"}),
+    )
+    case = EvalCase(
+        case_id="c",
+        metadata={"tool_behavior": {"required_tools": ["search", "calc"], "max_tool_calls": 2}},
+    )
+    checks = tool_behavior_checks(case, trace)
+    assert all(check.passed for check in checks)
+
+
+def test_tool_behavior_rejects_unknown_keys_and_bad_types():
+    bad_key = EvalCase(case_id="c", metadata={"tool_behavior": {"unknown": []}})
+    with pytest.raises(ValueError):
+        tool_behavior_checks(bad_key, _trace())
+    bad_type = EvalCase(case_id="c", metadata={"tool_behavior": {"required_tools": "read"}})
+    with pytest.raises(ValueError):
+        tool_behavior_checks(bad_type, _trace())
+    bad_limit = EvalCase(case_id="c", metadata={"tool_behavior": {"max_tool_calls": -1}})
+    with pytest.raises(ValueError):
+        tool_behavior_checks(bad_limit, _trace())
