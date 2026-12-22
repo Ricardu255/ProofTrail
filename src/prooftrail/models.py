@@ -134,6 +134,7 @@ class Rule:
     message: str = ""
     dimension: str = "correctness"
     suspected_modules: tuple[str, ...] = ()
+    skip_missing: bool = False
 
     def __post_init__(self) -> None:
         if not self.name.strip():

@@ -276,6 +276,51 @@ def test_cli_validate_command(tmp_path, capsys):
     assert main(["validate", "--cases", str(tmp_path / "missing.json")]) == 2
 
 
+def test_cli_run_with_simple_agent_option(tmp_path, capsys):
+    db = tmp_path / "eval.db"
+    code = main(
+        [
+            "run",
+            "--agent",
+            str(ROOT / "examples" / "agents" / "simple_agent.py") + ":respond",
+            "--cases",
+            str(ROOT / "examples" / "cases" / "minimal.jsonl"),
+            "--db",
+            str(db),
+            "--output",
+            str(tmp_path / "runs"),
+            "--run-id",
+            "simple-agent-run",
+            "--source",
+            "online",
+        ]
+    )
+    assert code == 1  # second case fails the keyword gate
+    out = capsys.readouterr().out
+    assert "task_success=50.0%" in out
+    document = json.loads(
+        (tmp_path / "runs" / "simple-agent-run" / "results.json").read_text(encoding="utf-8")
+    )
+    assert document["case_count"] == 2
+    assert document["summary"]["task_success_rate"] == 0.5
+
+    bad = main(
+        [
+            "run",
+            "--agent",
+            "bad-format",
+            "--cases",
+            str(ROOT / "examples" / "cases" / "minimal.jsonl"),
+            "--db",
+            str(db),
+            "--output",
+            str(tmp_path / "runs"),
+        ]
+    )
+    assert bad == 2
+    assert "adapter error" in capsys.readouterr().err
+
+
 def test_cli_resume_requires_explicit_run_id_and_identity(tmp_path, capsys):
     assert main(_run_args(tmp_path) + ["--resume"]) == 2
     assert "--resume requires --run-id" in capsys.readouterr().err

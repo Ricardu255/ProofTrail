@@ -81,6 +81,23 @@ def test_evaluate_rule_records_missing_values():
     assert "failed eq" in check.message
 
 
+def test_rule_skip_missing_expected_path():
+    case = EvalCase(case_id="c", expected={})
+    trace = _trace()
+    skipping = Rule(
+        name="kw",
+        actual="final_output",
+        operator="contains",
+        expected="keyword",
+        skip_missing=True,
+    )
+    check = evaluate_rule(skipping, "hard", case, trace)
+    assert check.passed
+    assert "skipped" in check.message
+    strict = Rule(name="kw", actual="final_output", operator="contains", expected="keyword")
+    assert not evaluate_rule(strict, "hard", case, trace).passed
+
+
 def test_structure_checks_enforce_trace_identity_and_output():
     case = EvalCase(case_id="c")
     trace = NormalizedTrace(trace_id="", final_output=None)

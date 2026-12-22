@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .adapters.simple import load_simple_agent
 from .datasets import load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
 from .llm import OpenAICompatibleClient
@@ -24,7 +25,12 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     def add_runtime_args(sub: argparse.ArgumentParser) -> None:
-        sub.add_argument("--adapter", type=Path, required=True, help="Python file exporting ADAPTER")
+        source = sub.add_mutually_exclusive_group(required=True)
+        source.add_argument("--adapter", type=Path, help="Python file exporting ADAPTER")
+        source.add_argument(
+            "--agent",
+            help="path/to/file.py:function for a simplified function adapter",
+        )
         sub.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
         sub.add_argument("--output", type=Path, default=Path(".prooftrail/runs"))
         sub.add_argument("--workers", type=int, default=1)
@@ -115,7 +121,10 @@ def _load_pricing(path: Path | None) -> dict[str, Any] | None:
 
 
 def _make_engine(args: argparse.Namespace, store: ResultStore) -> EvaluationEngine:
-    adapter = load_adapter(args.adapter)
+    if getattr(args, "agent", None):
+        adapter = load_simple_agent(args.agent)
+    else:
+        adapter = load_adapter(args.adapter)
     reviewer = OpenAICompatibleClient.from_env() if args.use_llm else None
     return EvaluationEngine(
         adapter=adapter,
@@ -153,7 +162,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
     suite = args.suite or cases[0].suite
     store = ResultStore(args.db)
     try:
-        engine = _make_engine(args, store)
+        try:
+            engine = _make_engine(args, store)
+        except (ValueError, FileNotFoundError, TypeError) as error:
+            print(f"adapter error: {error}", file=sys.stderr)
+            return 2
         document = engine.run_suite(
             cases,
             suite=suite,
@@ -187,7 +200,11 @@ def _cmd_release(args: argparse.Namespace) -> int:
         suites.append(("full", load_cases(args.full, "full")))
     store = ResultStore(args.db)
     try:
-        engine = _make_engine(args, store)
+        try:
+            engine = _make_engine(args, store)
+        except (ValueError, FileNotFoundError, TypeError) as error:
+            print(f"adapter error: {error}", file=sys.stderr)
+            return 2
         result = engine.run_release(suites, source=args.source, release_id=args.release_id)
     finally:
         store.close()

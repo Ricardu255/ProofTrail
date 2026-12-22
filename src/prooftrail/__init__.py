@@ -2,6 +2,7 @@
 
 from ._version import __version__
 from .adapters.mock import make_replay_adapter
+from .adapters.simple import load_simple_agent, simple_adapter
 from .datasets import case_manifest, load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
 from .models import (
@@ -37,6 +38,8 @@ __all__ = [
     "validate_cases",
     "case_manifest",
     "make_replay_adapter",
+    "simple_adapter",
+    "load_simple_agent",
     "evaluate_semantics",
     "diagnose_failure",
     "evaluate_policy",

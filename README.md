@@ -134,7 +134,59 @@ prooftrail run --adapter ... --cases ... --run-id my-run --run-identity agent-v1
 
 退出码：`0` 通过 / `1` 存在硬失败（或 compare 检测到退化）。
 
-## 接自己的 Agent
+## 最简接入 Agent
+
+只需要写一个普通 Python 函数。新建 `my_agent.py`：
+
+```python
+def respond(text):
+    return "你好，我是你的智能助手。"
+```
+
+直接运行（框架会自动检查 `case.expected.keyword`，没写 keyword 的用例自动跳过）：
+
+```bash
+prooftrail run --agent my_agent.py:respond --cases my_cases.jsonl
+```
+
+如果还想记录工具调用、token、耗时，就返回一个 dict：
+
+```python
+def respond(text):
+    return {
+        "output": "Q4 营收 200万",
+        "steps": [
+            {"type": "llm", "name": "plan", "duration_ms": 80},
+            {"type": "tool", "name": "search", "input": "Q4 营收",
+             "output": "Q4 营收 200万", "duration_ms": 120, "ok": True},
+            {"type": "llm", "name": "answer", "duration_ms": 100,
+             "tokens": {"prompt_tokens": 120, "completion_tokens": 40}},
+        ],
+    }
+```
+
+需要自定义规则时用 `simple_adapter`：
+
+```python
+from prooftrail import Rule
+from prooftrail.adapters.simple import simple_adapter
+
+ADAPTER = simple_adapter(
+    "my-agent",
+    respond,
+    hard_gates=(Rule(name="route", actual="fields.route", expected="route"),),
+    keyword_gate=True,   # 自动检查 expected.keyword；设为 False 可关闭
+)
+```
+
+函数也可以接收两个参数 `(input, context)`，`context` 提供 `run_id`、`attempt`、`timeout_seconds` 等。
+
+完整示例：
+
+- `examples/agents/simple_agent.py` + `examples/cases/minimal.jsonl`（`--agent` 方式）
+- `examples/adapters/minimal_adapter.py`（`simple_adapter` 方式，约 15 行）
+
+## 接自己的 Agent（完整适配器）
 
 1. 写一个 `adapter.py`，导出 `ADAPTER = ProjectAdapter(...)`：
 
@@ -190,6 +242,7 @@ ADAPTER = ProjectAdapter(
 
 仓库同时提供：
 
+- `prooftrail.adapters.simple.simple_adapter` / `load_simple_agent`：把普通 Python 函数包装成 `ProjectAdapter`（支持返回字符串或带 steps/tokens/feedback 的 dict）。
 - `prooftrail.adapters.openai.OpenAIToolAgent` / `build_openai_adapter`：完整 function-calling 工具循环（模型 → 工具 → 回填 → 模型），逐步记录 LLM 事件、token 与耗时，可接任意 OpenAI-compatible 服务。
 - `prooftrail.adapters.mock.make_replay_adapter`：从 `case.metadata.trace` / `final_answer` 回放预录轨迹，用于离线回归 judge 逻辑，不花钱、结果确定。
 
@@ -324,7 +377,7 @@ prooftrail run \
 
 | 命令 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `prooftrail run` | 运行单个测试集 | `--adapter --cases [--suite] [--run-id --resume --run-identity] [--policy]` |
+| `prooftrail run` | 运行单个测试集 | `--adapter ...` 或 `--agent file.py:function`；`--cases [--suite] [--run-id --resume --run-identity] [--policy]` |
 | `prooftrail release` | 顺序门禁 regression → smoke → full | `--regression --smoke [--full] --release-id` |
 | `prooftrail compare` | 对比两个 `results.json` | `--baseline --candidate [--output]` |
 | `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |

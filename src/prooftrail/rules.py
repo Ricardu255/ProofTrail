@@ -73,6 +73,18 @@ def evaluate_rule(rule: Rule, level: str, case: EvalCase, trace: NormalizedTrace
     actual = read_path(data, rule.actual)
     if rule.expected is not None:
         expected = read_path(dict(case.expected), rule.expected)
+        if expected is _MISSING and rule.skip_missing:
+            return CheckResult(
+                layer="structure",
+                level=level,
+                name=rule.name,
+                passed=True,
+                actual=None if actual is _MISSING else actual,
+                expected=None,
+                message=f"skipped: expected.{rule.expected} not provided",
+                dimension=rule.dimension,
+                suspected_modules=rule.suspected_modules,
+            )
     else:
         expected = rule.value
     passed = matches(rule.operator, actual, expected)
