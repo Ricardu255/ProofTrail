@@ -116,6 +116,10 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
     out_dir = tmp_path / "runs" / "policy-run"
     document = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
     assert document["policy_gate"]["status"] == "passed"
+    report = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert "## Policy gate" in report
+    assert "**passed** (10/10)" in report
+    assert "| min_task_success_rate | PASS |" in report
     queue_path = out_dir / "review_queue.jsonl"
     assert queue_path.exists()
     rows = [json.loads(line) for line in queue_path.read_text(encoding="utf-8").splitlines() if line]

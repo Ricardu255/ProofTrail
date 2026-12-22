@@ -153,6 +153,24 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             f"({consistency['passed']}/{consistency['total']}) |"
         )
 
+    policy_gate = document.get("policy_gate") or {}
+    if policy_gate:
+        lines += [
+            "",
+            "## Policy gate",
+            "",
+            f"- Status: **{policy_gate.get('status', 'unknown')}** "
+            f"({policy_gate.get('passed', 0)}/{policy_gate.get('total', 0)})",
+            "",
+            "| Check | Result | Actual | Expected |",
+            "| --- | --- | ---: | ---: |",
+        ]
+        for check in policy_gate.get("checks") or []:
+            result_label = "PASS" if check.get("passed") else "FAIL"
+            lines.append(
+                f"| {check.get('name')} | {result_label} | {check.get('actual')} | {check.get('expected')} |"
+            )
+
     dimension_stats = (summary.get("checks") or {}).get("by_dimension") or {}
     lines += ["", "## Dimension breakdown", ""]
     if dimension_stats:
