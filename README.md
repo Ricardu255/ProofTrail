@@ -19,6 +19,7 @@
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
+- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，填写 Agent 入口和任务即可运行评测，直接在页面内查看指标并内嵌完整报告。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
 ## 界面预览
@@ -28,6 +29,10 @@
 [![ProofTrail 用例明细页](docs/demo-report-cases.png)](docs/demo-report.html#cases)
 
 点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）。页面顶部有导航栏，按功能分为「总览 / 用例明细 / 维度与场景 / 策略门禁 / 语义建议」五个页面，切换无需刷新；用例明细支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
+
+本地 Web 评测台（运行 `prooftrail serve` 后访问 `http://127.0.0.1:8787`）：
+
+![ProofTrail 本地 Web 评测台](docs/demo-ui.png)
 
 ## 架构
 
@@ -95,7 +100,12 @@ prooftrail run \
 
 # 查看生成的报告
 cat .prooftrail/runs/<run_id>/report.md
+
+# 启动本地 Web 评测台（浏览器里填表运行 + 直接看报告）
+prooftrail serve
 ```
+
+`prooftrail serve` 默认监听 `127.0.0.1:8787` 并自动打开浏览器，可用 `--host --port --no-open --output --db` 调整。
 
 其他常用命令：
 
@@ -280,8 +290,7 @@ def read_trace(handle, case):
 | 多次采样 | 至少一次通过（`pass@k`）/ 全部通过（`pass_all_at_k`） | 基于每个 case 的 `metadata.trials` 采用无偏估计；`pass@1` 即平均单次成功率 |
 | 工具调用 | `tools.total_calls`、`avg_calls_per_case`、`error_rate`、`sequence_match` | 工具次数/错误率；声明 `expected_tool_calls` 的序列精确匹配率 |
 | 行为合规 | 维度 `tool_use` / `efficiency` / `reliability` / `grounding` 等 | 必调/禁调/顺序/最大次数/无错误、步骤/重试/延迟预算、模块错误、关键内容 |
-| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 |
-| 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 汇总所有 trial 的实际 token 用量；通过 `--pricing pricing.json` 配置每百万 token 单价 |
+| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 || 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 汇总所有 trial 的实际 token 用量；通过 `--pricing pricing.json` 配置每百万 token 单价 |
 | 一致性 | `trial_agreement_rate`、`output_consistency` | 多 trial 成功率是否一致、最终输出/工具序列是否一致 |
 | LLM-as-judge（建议） | `answer_relevance`、`reference_correctness`、`groundedness` | opt-in（`metadata.semantic_evaluators` + `--use-llm`），支持多采样多数投票，写入 `llm_review`，**不影响门禁** |
 | 分场景 | `scenarios.*` | 每个 scenario 的样本数、通过率、CI、P95 延迟、平均 token |
@@ -347,6 +356,44 @@ prooftrail run \
 - 存在失败检查时，`--use-llm` 还会调用同一接口生成失败诊断，写入 `llm_review.diagnosis`：`failure_type`（`model` / `prompt` / `tool` / `routing` / `safety` / `unknown`）、`summary`、`suspected_modules`、`suggestion`；字段非法会被归一到安全默认值，调用失败只记录 `error`。
 - 结果保存在 `results.json` 的 `llm_review`（`authoritative: false`），Markdown/HTML 报告只作为建议展示，不影响 `hard_pass` 与策略门禁。
 
+## 工具调用怎么测
+
+工具调用通过 **统一 Trace 事件 + `metadata.tool_behavior`** 判定：
+
+1. 适配器把每次工具调用记录为 `TraceEvent`，带上 `fields.span_type = "tool"`、`fields.tool_name`、状态和耗时（简例函数返回 `{"type": "tool", "name": "search", "output": ..., "ok": true}` 即可自动转换）。
+2. 在用例 `metadata.tool_behavior` 声明约束，框架逐项生成硬检查：
+
+| 字段 | 含义 |
+| --- | --- |
+| `required_tools` | 必须至少调用一次的工具有哪些 |
+| `forbidden_tools` | 禁止调用的工具（出现即失败） |
+| `tool_order` | 期望工具顺序，按子序列匹配（中间可有其他调用） |
+| `max_tool_calls` | 工具调用总次数上限 |
+| `no_tool_errors` | 所有工具调用必须成功（不能有 error / 非 ok 状态） |
+| `expected_tool_calls` | 实际工具调用序列必须与期望完全一致 |
+
+```json
+{
+  "id": "c1",
+  "input": "查询 Q4 营收并注明来源",
+  "expected": {"keyword": "来源"},
+  "metadata": {
+    "tool_behavior": {
+      "required_tools": ["search_knowledge_base"],
+      "forbidden_tools": ["guess", "send_email"],
+      "tool_order": ["search_knowledge_base"],
+      "max_tool_calls": 3,
+      "no_tool_errors": true,
+      "expected_tool_calls": ["search_knowledge_base"]
+    }
+  }
+}
+```
+
+- 失败会记为 `hard` 检查未通过，并在报告中归因到 `tool_use` 维度。
+- 指标层同时统计调用总数、平均调用次数、工具错误率、`sequence_match`（序列精确匹配率）。
+- 想检查工具参数，可在适配器 `hard_gates` 添加 `Rule(actual="events.0.fields.tool_input", operator="contains", value="...")` 等点路径规则。
+
 ## Case 格式
 
 ```json
@@ -395,6 +442,7 @@ prooftrail run \
 | `prooftrail review-stats` | 人工复核与自动结论的一致率/混淆统计 | `--run-id [--output .json] [--db]` |
 | `prooftrail runs list` | 列出数据库中已保存的运行 | `[--json] [--db]` |
 | `prooftrail report` | 从数据库重新渲染指定 run 的全部报告文件 | `--run-id [--output] [--pricing] [--db]` |
+| `prooftrail serve` | 启动本地 Web 评测台（浏览器操作 + 内嵌报告） | `[--host 127.0.0.1 --port 8787 --no-open --output --db]` |
 | 公共参数 | 执行与输出 | `--db --output --workers --retries --timeout --source --use-llm --semantic-samples --pricing` |
 
 退出码：`0` 通过；`1` 运行失败 / 策略未通过 / 检测到退化；`2` 参数或策略配置错误。
@@ -453,6 +501,7 @@ src/prooftrail/
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比
 ├── report.py        # results.json + report.md + review_queue.jsonl + 对比报告
 ├── html_report.py   # 自包含 HTML 仪表盘渲染（内联 CSS/JS，零外部依赖）
+├── webui.py         # 本地 Web 评测台（form + /api/run + 报告静态服务）
 └── cli.py           # run / release / compare / gate / review / export / validate / runs / report
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py

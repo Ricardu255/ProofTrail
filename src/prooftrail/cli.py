@@ -20,6 +20,7 @@ from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
 from .review import render_review_stats, summarize_reviews
 from .store import ResultStore
+from .webui import create_server
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -126,6 +127,13 @@ def _build_parser() -> argparse.ArgumentParser:
     report.add_argument("--run-id", required=True)
     report.add_argument("--output", type=Path, default=Path(".prooftrail/runs"))
     report.add_argument("--pricing", type=Path)
+
+    serve = commands.add_parser("serve", help="start local web UI to run evaluations in browser")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8787)
+    serve.add_argument("--output", type=Path, default=Path(".prooftrail/ui"))
+    serve.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    serve.add_argument("--no-open", action="store_true", help="do not open browser automatically")
     return parser
 
 
@@ -456,6 +464,31 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        server = create_server(
+            args.host,
+            args.port,
+            output_dir=args.output,
+            db_path=args.db,
+        )
+    except OSError as error:
+        print(f"serve error: {error}", file=sys.stderr)
+        return 2
+    url = f"http://{args.host}:{server.server_port}/"
+    print(f"ProofTrail UI: {url}")
+    print("按 Ctrl+C 停止服务")
+    if not args.no_open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -481,6 +514,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.command == "report":
         return _cmd_report(args)
+    if args.command == "serve":
+        return _cmd_serve(args)
     parser.print_help()
     return 2
 

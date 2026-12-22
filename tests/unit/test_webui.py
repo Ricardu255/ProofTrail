@@ -1,0 +1,151 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from prooftrail.webui import create_server, render_ui, run_ui_evaluation
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def ui_server(tmp_path, monkeypatch):
+    monkeypatch.chdir(ROOT)
+    server = create_server(
+        "127.0.0.1",
+        0,
+        output_dir=tmp_path / "ui",
+        db_path=tmp_path / "eval.db",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server, f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+def _get(url: str) -> tuple[int, bytes]:
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+def _post_json(url: str, payload: object) -> tuple[int, dict]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read().decode("utf-8"))
+
+
+def test_render_ui_has_form_and_tool_help():
+    html = render_ui()
+    assert "运行 Agent 评测" in html
+    assert 'id="run-form"' in html
+    assert "examples/agents/simple_agent.py:respond" in html
+    assert "工具调用怎么评测" in html
+    assert "required_tools" in html
+    assert "expected_tool_calls" in html
+
+
+def test_ui_index_and_static_report(ui_server):
+    _server, base = ui_server
+    status, body = _get(base + "/")
+    assert status == 200
+    assert "运行 Agent 评测" in body.decode("utf-8")
+
+
+def test_ui_api_run_and_report_serving(ui_server):
+    _server, base = ui_server
+    status, data = _post_json(
+        base + "/api/run",
+        {
+            "agent": "examples/agents/simple_agent.py:respond",
+            "tasks": [
+                {"input": "介绍一下你自己", "expect": "助手"},
+                {"input": "帮我订机票", "expect": "无法"},
+            ],
+            "workers": 2,
+        },
+    )
+    assert status == 200
+    assert data["ok"] is True
+    assert data["status"] == "failed"
+    assert data["case_count"] == 2
+    assert data["hard_failures"] == 1
+    assert data["failed_cases"][0]["case_id"] == "ui-002"
+    assert data["summary"]["task_success_rate"] == 0.5
+
+    report_status, report_body = _get(base + data["report_url"])
+    assert report_status == 200
+    report = report_body.decode("utf-8")
+    assert "评测结果总览" in report
+    assert "ui-002" in report
+
+    results_status, results_body = _get(base + data["results_url"])
+    assert results_status == 200
+    assert json.loads(results_body)["status"] == "failed"
+
+
+def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
+    _server, base = ui_server
+    policy = tmp_path / "policy.json"
+    policy.write_text(json.dumps({"min_cases": 1}), encoding="utf-8")
+    status, data = _post_json(
+        base + "/api/run",
+        {
+            "agent": "examples/agents/simple_agent.py:respond_with_steps",
+            "tasks": [{"input": "介绍一下你自己", "expect": "助手"}],
+            "policy": str(policy),
+        },
+    )
+    assert status == 200
+    assert data["status"] == "passed"
+    assert data["policy_gate"]["status"] == "passed"
+    assert data["summary"]["tokens"]["total"] > 0
+
+
+def test_ui_api_validation_errors_and_path_traversal(ui_server, tmp_path):
+    _server, base = ui_server
+    status, data = _post_json(base + "/api/run", {"agent": "x.py:f", "tasks": []})
+    assert status == 400 and not data["ok"] and "task" in data["error"]
+
+    status, data = _post_json(
+        base + "/api/run", {"agent": "missing.py:f", "tasks": ["hello | hi"]}
+    )
+    assert status == 400 and "not found" in data["error"].lower()
+
+    status, data = _post_json(
+        base + "/api/run",
+        {"agent": "examples/agents/simple_agent.py:respond", "tasks": ["x"], "workers": 0},
+    )
+    assert status == 400 and "workers" in data["error"]
+
+    assert _post_json(base + "/api/unknown", {})[0] == 404
+    assert _get(base + "/runs/../eval.db")[0] == 404
+    assert _get(base + "/runs/no-such/report.html")[0] == 404
+
+
+def test_run_ui_evaluation_directly_rejects_bad_payload(tmp_path):
+    with pytest.raises(ValueError, match="agent is required"):
+        run_ui_evaluation({}, output_dir=tmp_path / "o", db_path=tmp_path / "d.db")
+    with pytest.raises(ValueError, match="task"):
+        run_ui_evaluation(
+            {"agent": "examples/agents/simple_agent.py:respond", "tasks": ["  "]},
+            output_dir=tmp_path / "o",
+            db_path=tmp_path / "d.db",
+        )
