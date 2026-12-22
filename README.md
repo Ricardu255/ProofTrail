@@ -229,6 +229,33 @@ ADAPTER = ProjectAdapter(
 }
 ```
 
+## 可选：LLM 语义评判
+
+语义评判是 opt-in 的非权威建议，只写入 `llm_review`，不参与 `hard_pass` 门禁。它通过标准库调用任意 OpenAI-compatible `/chat/completions` 接口：
+
+```bash
+export PROOFTRAIL_MODEL=gpt-4o-mini                    # 必填
+export PROOFTRAIL_BASE_URL=https://api.openai.com/v1   # 可选，默认值
+export PROOFTRAIL_API_KEY=sk-...                       # 可选，未设置时回退 OPENAI_API_KEY
+
+prooftrail run \
+  --adapter path/to/adapter.py \
+  --cases examples/cases/smoke.json \
+  --use-llm --semantic-samples 3
+```
+
+在用例的 `metadata.semantic_evaluators` 中声明 criterion：
+
+| Criterion | 输入来源 |
+| --- | --- |
+| `answer_relevance` | `case.input`（字符串，或 `{"message" / "question" / "query"}`） |
+| `reference_correctness` | `expected.reference_answer`（或 `expected.answer`） |
+| `groundedness` | `trace.fields.context` / `trace.fields.retrieved_context`，或 `case.input.context` |
+
+- `--semantic-samples N` 会调用 N 次并多数投票，输出 `verdict`、平均 `score`、`agreement` 与 `reason`。
+- 缺少输入时标记 `SKIPPED`；模型返回非法 JSON/verdict 或调用失败时标记 `ERROR`，不会中断评测。
+- 结果保存在 `results.json` 的 `llm_review.semantic_evaluators`（`authoritative: false`），Markdown 报告只作为建议表展示。
+
 ## Case 格式
 
 ```json
