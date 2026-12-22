@@ -186,6 +186,8 @@ ADAPTER = ProjectAdapter(
 
 **工具事件约定**：`TraceEvent.fields["span_type"] = "tool"`（或 `module` 为 `Tool` / `OpenAITool`，或提供 `fields.tool_name`）即被识别为工具调用；`status` 非 `ok` 或带 `error` 视为失败。
 
+最小可运行模板见 `examples/adapters/minimal_adapter.py` + `examples/cases/minimal.jsonl`；另一个最小适配器示例见 `examples/adapters/echo_adapter.py`。
+
 仓库同时提供：
 
 - `prooftrail.adapters.openai.OpenAIToolAgent` / `build_openai_adapter`：完整 function-calling 工具循环（模型 → 工具 → 回填 → 模型），逐步记录 LLM 事件、token 与耗时，可接任意 OpenAI-compatible 服务。

@@ -1,0 +1,2 @@
+{"id":"mini-001","scenario":"normal","input":"介绍一下你自己","expected":{"keyword":"助手"}}
+{"id":"mini-002","scenario":"normal","input":"帮我订一张机票","expected":{"keyword":"无法"}}
