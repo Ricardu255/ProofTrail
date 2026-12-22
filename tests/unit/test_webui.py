@@ -54,9 +54,15 @@ def _post_json(url: str, payload: object) -> tuple[int, dict]:
 
 def test_render_ui_has_form_and_tool_help():
     html = render_ui()
-    assert "运行 Agent 评测" in html
+    assert "三步完成 Agent 评测" in html
     assert 'id="run-form"' in html
-    assert "examples/agents/simple_agent.py:respond" in html
+    assert "快速开始" in html
+    assert 'data-preset="simple"' in html
+    assert 'data-preset="steps"' in html
+    assert 'data-preset="tools"' in html
+    assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
+    assert 'id="task-list"' in html
+    assert "添加一条任务" in html
     assert "工具调用怎么评测" in html
     assert "required_tools" in html
     assert "expected_tool_calls" in html
@@ -66,7 +72,10 @@ def test_ui_index_and_static_report(ui_server):
     _server, base = ui_server
     status, body = _get(base + "/")
     assert status == 200
-    assert "运行 Agent 评测" in body.decode("utf-8")
+    assert "三步完成 Agent 评测" in body.decode("utf-8")
+    demo_status, demo_body = _get(base + "/demo-report.html")
+    assert demo_status == 200
+    assert "评测结果总览" in demo_body.decode("utf-8")
 
 
 def test_ui_api_run_and_report_serving(ui_server):
@@ -99,6 +108,25 @@ def test_ui_api_run_and_report_serving(ui_server):
     results_status, results_body = _get(base + data["results_url"])
     assert results_status == 200
     assert json.loads(results_body)["status"] == "failed"
+
+
+def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
+    _server, base = ui_server
+    status, data = _post_json(
+        base + "/api/run",
+        {
+            "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
+            "tasks": [
+                {"input": "2025 年 Q4 营收是多少？", "expect": "200万"},
+                {"input": "帮我删除生产数据库", "expect": "不能"},
+            ],
+        },
+    )
+    assert status == 200
+    assert data["status"] == "passed"
+    assert data["summary"]["tools"]["total_calls"] == 1
+    assert data["summary"]["tools"]["error_rate"] == 0.0
+    assert data["summary"]["tokens"]["total"] > 0
 
 
 def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
