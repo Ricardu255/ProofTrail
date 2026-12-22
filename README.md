@@ -134,20 +134,28 @@ prooftrail run --adapter ... --cases ... --run-id my-run --run-identity agent-v1
 
 退出码：`0` 通过 / `1` 存在硬失败（或 compare 检测到退化）。
 
-## 最简接入 Agent
+## 最简接入 Agent（两步）
 
-只需要写一个普通 Python 函数。新建 `my_agent.py`：
+**第 1 步**：新建 `my_agent.py`，写一个普通函数：
 
 ```python
 def respond(text):
     return "你好，我是你的智能助手。"
 ```
 
-直接运行（框架会自动检查 `case.expected.keyword`，没写 keyword 的用例自动跳过）：
+**第 2 步**：一条命令直接评测并打开报告（不需要单独写用例文件）：
 
 ```bash
-prooftrail run --agent my_agent.py:respond --cases my_cases.jsonl
+prooftrail run \
+  --agent my_agent.py:respond \
+  --task "介绍一下你自己" --expect 助手 \
+  --task "帮我订机票" --expect 无法 \
+  --open
 ```
+
+- `--task` 可重复，每次传一个问题；`--expect` 与之按顺序配对，检查最终回答是否包含该关键词（不写 `--expect` 则只跑不检查关键词）
+- `--open` 自动用浏览器打开生成的 `report.html`
+- 仍然支持 `--cases my_cases.jsonl`（与 `--task` 二选一）
 
 如果还想记录工具调用、token、耗时，就返回一个 dict：
 
@@ -377,7 +385,7 @@ prooftrail run \
 
 | 命令 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `prooftrail run` | 运行单个测试集 | `--adapter ...` 或 `--agent file.py:function`；`--cases [--suite] [--run-id --resume --run-identity] [--policy]` |
+| `prooftrail run` | 运行单个测试集或内联任务 | `--adapter ...` 或 `--agent file.py:function`；`--cases FILE` 或重复 `--task TEXT [--expect WORD]`；`[--open] [--suite] [--run-id --resume --run-identity] [--policy]` |
 | `prooftrail release` | 顺序门禁 regression → smoke → full | `--regression --smoke [--full] --release-id` |
 | `prooftrail compare` | 对比两个 `results.json` | `--baseline --candidate [--output]` |
 | `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |

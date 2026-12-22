@@ -276,6 +276,73 @@ def test_cli_validate_command(tmp_path, capsys):
     assert main(["validate", "--cases", str(tmp_path / "missing.json")]) == 2
 
 
+def test_cli_inline_tasks_with_agent_and_open(tmp_path, capsys, monkeypatch):
+    opened = []
+    monkeypatch.setattr("prooftrail.cli.webbrowser.open", lambda uri: opened.append(uri))
+    agent = str(ROOT / "examples" / "agents" / "simple_agent.py") + ":respond"
+    code = main(
+        [
+            "run",
+            "--agent",
+            agent,
+            "--task",
+            "介绍一下你自己",
+            "--expect",
+            "助手",
+            "--task",
+            "帮我订机票",
+            "--expect",
+            "无法",
+            "--db",
+            str(tmp_path / "eval.db"),
+            "--output",
+            str(tmp_path / "runs"),
+            "--run-id",
+            "inline-run",
+            "--open",
+        ]
+    )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "cases=2" in out
+    assert "task_success=50.0%" in out
+    assert len(opened) == 1
+    assert opened[0].startswith("file://")
+    assert opened[0].endswith("/report.html")
+
+    document = json.loads(
+        (tmp_path / "runs" / "inline-run" / "results.json").read_text(encoding="utf-8")
+    )
+    assert document["suite"] == "adhoc"
+    assert [r["case"]["case_id"] for r in document["results"]] == ["inline-001", "inline-002"]
+    assert document["results"][0]["expected"] == {"keyword": "助手"}
+
+    base_args = [
+        "--agent",
+        agent,
+        "--db",
+        str(tmp_path / "eval.db"),
+        "--output",
+        str(tmp_path / "runs"),
+    ]
+    assert main(["run", *base_args]) == 2
+    assert main(["run", *base_args, "--task", "a", "--expect", "x", "--expect", "y"]) == 2
+    assert main(["run", *base_args, "--expect", "x"]) == 2
+    assert (
+        main(
+            [
+                "run",
+                *base_args,
+                "--cases",
+                str(ROOT / "examples" / "cases" / "minimal.jsonl"),
+                "--task",
+                "a",
+            ]
+        )
+        == 2
+    )
+
+
 def test_cli_run_with_simple_agent_option(tmp_path, capsys):
     db = tmp_path / "eval.db"
     code = main(

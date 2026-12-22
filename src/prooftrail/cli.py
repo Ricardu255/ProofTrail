@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from .datasets import load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
 from .llm import OpenAICompatibleClient
 from .metrics import compare_documents
+from .models import EvalCase
 from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
 from .review import render_review_stats, summarize_reviews
@@ -41,9 +43,22 @@ def _build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--semantic-samples", type=int, default=1)
         sub.add_argument("--pricing", type=Path, help="JSON file with input_per_1m/output_per_1m")
 
-    run = commands.add_parser("run", help="run one suite")
+    run = commands.add_parser("run", help="run one suite (from --cases or inline --task)")
     add_runtime_args(run)
-    run.add_argument("--cases", type=Path, required=True)
+    run.add_argument("--cases", type=Path, help="case file (.jsonl or JSON)")
+    run.add_argument(
+        "--task",
+        action="append",
+        default=None,
+        help="inline task input; repeatable, no case file needed",
+    )
+    run.add_argument(
+        "--expect",
+        action="append",
+        default=None,
+        help="expected keyword for the matching --task; repeatable",
+    )
+    run.add_argument("--open", action="store_true", help="open report.html after the run")
     run.add_argument("--suite", default=None)
     run.add_argument("--run-id", default=None)
     run.add_argument("--resume", action="store_true")
@@ -151,6 +166,26 @@ def _print_run_brief(document: dict[str, Any], artifacts: dict[str, Path]) -> No
     print(f"  report:  {artifacts['report']}")
 
 
+def _cases_from_inline(tasks: Sequence[str], expects: Sequence[str] | None) -> list[EvalCase]:
+    if expects and len(expects) != len(tasks):
+        raise ValueError("--expect must be given once per --task")
+    cases: list[EvalCase] = []
+    for index, task in enumerate(tasks, 1):
+        expected = {"keyword": expects[index - 1]} if expects else {}
+        cases.append(
+            EvalCase.from_dict(
+                {
+                    "id": f"inline-{index:03d}",
+                    "scenario": "adhoc",
+                    "input": task,
+                    "expected": expected,
+                },
+                suite="adhoc",
+            )
+        )
+    return cases
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     if args.resume and not args.run_id:
         print("error: --resume requires --run-id", file=sys.stderr)
@@ -158,8 +193,26 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if args.resume and not args.run_identity:
         print("error: --resume requires --run-identity", file=sys.stderr)
         return 2
-    cases = load_cases(args.cases, args.suite)
-    suite = args.suite or cases[0].suite
+    tasks = list(args.task or [])
+    expects = list(args.expect or [])
+    if args.expect and not tasks:
+        print("error: --expect requires --task", file=sys.stderr)
+        return 2
+    if args.cases and tasks:
+        print("error: use either --cases or --task, not both", file=sys.stderr)
+        return 2
+    if not args.cases and not tasks:
+        print("error: provide --cases FILE or at least one --task TEXT", file=sys.stderr)
+        return 2
+    if expects and len(expects) != len(tasks):
+        print("error: --expect must be given once per --task", file=sys.stderr)
+        return 2
+    if args.cases:
+        cases = load_cases(args.cases, args.suite)
+        suite = args.suite or cases[0].suite
+    else:
+        cases = _cases_from_inline(tasks, expects)
+        suite = args.suite or "adhoc"
     store = ResultStore(args.db)
     try:
         try:
@@ -183,6 +236,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         document["policy_gate"] = policy_result
     artifacts = write_run_artifacts(document, args.output / document["run_id"])
     _print_run_brief(document, artifacts)
+    if args.open:
+        webbrowser.open(Path(artifacts["html"]).resolve().as_uri())
     if policy_result is not None:
         print(f"  policy: {policy_result['status']} ({policy_result['passed']}/{policy_result['total']})")
     passed = document["status"] == "passed" and (
