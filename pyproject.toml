@@ -7,6 +7,7 @@ name = "prooftrail"
 version = "0.1.0"
 description = "Pluggable evaluation harness for LLM agents: normalized traces, layered checks, resumable runs and regression gates."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.11"
 dependencies = []
 

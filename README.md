@@ -345,6 +345,10 @@ python scripts/verify_evidence.py --output evidence/verified-results.json
 
 CI（`.github/workflows/ci.yml`）在 Ubuntu / Windows × Python 3.11 / 3.12 上执行 lint、类型检查、测试，并上传可复现证据 JSON。
 
+## License
+
+MIT License，详见 [LICENSE](LICENSE)。
+
 ## 设计边界与非目标
 
 - **不是**通用 LLM 对话质量打分器：领域语义由适配器声明，核心只做结构/行为/一致性判定。
