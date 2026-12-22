@@ -2,7 +2,7 @@
 
 一个可插拔、可回归的 LLM Agent 评测框架：**适配器隔离领域 Agent，标准化 Trace 上做分层判定；确定性规则作为硬门禁，LLM 评判只做非权威建议；执行层支持并发、超时、重试、断点恢复与数据哈希校验；输出结构化 JSON 与统计报告。**
 
-零运行时依赖（仅 Python 标准库），适合作为 Agent 上线前的回归门禁与效果对比工具。
+核心评测逻辑轻量可读；存储基于 SQLAlchemy 2.0（SQLite WAL 默认 / PostgreSQL 可选，Alembic 迁移），本地 Web 评测台基于 FastAPI + Pydantic + Uvicorn，适合作为 Agent 上线前的回归门禁与效果对比工具。
 
 ## 核心特性
 
@@ -21,6 +21,8 @@
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
 - **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。连续运行两次后，页面会自动与上一次运行对比，给出「变好 / 变差 / 好坏参半 / 持平」、配对统计置信度、稳定性/flaky 变化、变好/变差原因和用例输出/工具差异。
 - **版本对比证据链**：`compare` 输出 verdict、配对差值 95% CI（bootstrap）和精确 McNemar p 值、数据集摘要校验、维度/指标/检查项原因、逐用例输出与工具调用 diff、多 trial 稳定性对比（pass@k / pass@all@k / flaky 用例）；`--require-same-dataset` 可强制执行同数据集门禁。
+- **数据库与接口**：结果存储使用 SQLAlchemy 2.0 + Alembic 迁移，默认 SQLite WAL，可通过 `PROOFTRAIL_DATABASE_URL` 切换 PostgreSQL（`docker compose up` 提供 Postgres + 服务）；本地 Web API 使用 FastAPI + Pydantic，自动提供 OpenAPI `/docs`。
+- **生态对接**：运行产物自动导出 OpenTelemetry OTLP JSON（`traces.otlp.json`，`gen_ai.*` 语义约定）；支持导出 Ragas / DeepEval 兼容 JSONL；可选 Anthropic SDK / OpenAI function-calling 适配器与 BFCL 数据集脚本。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
 ## 界面预览
@@ -87,11 +89,38 @@ flowchart LR
 
 ```bash
 python -m pip install -e .
-# 开发依赖（pytest / ruff / mypy）
+# 开发依赖（pytest / ruff / mypy / httpx）
 python -m pip install -e ".[dev]"
-# 可选：真实 OpenAI-compatible Agent 适配器
+# 可选：真实 Agent 适配器
 python -m pip install -e ".[openai]"
+python -m pip install -e ".[anthropic]"
+# 可选：PostgreSQL 驱动
+python -m pip install -e ".[postgres]"
 ```
+
+## 数据库与部署
+
+- 默认 SQLite WAL：`--db .prooftrail/evaluation.db`（或直接使用默认值）
+- PostgreSQL：`export PROOFTRAIL_DATABASE_URL=postgresql+psycopg://prooftrail:prooftrail@localhost:5432/prooftrail`（先 `pip install -e ".[postgres]"`）
+- Schema 迁移：
+
+```bash
+alembic upgrade head
+```
+
+- Docker Compose（Postgres 16 + ProofTrail Web）：
+
+```bash
+docker compose up --build
+# Web UI: http://127.0.0.1:8787/  ·  OpenAPI docs: http://127.0.0.1:8787/docs
+```
+
+## 与主流生态对接
+
+- **OpenTelemetry**：每次运行/报告输出 `traces.otlp.json`，包含 root `invoke_agent` span 与逐步 `chat` / `execute_tool` span，属性使用 `gen_ai.*` 语义约定，可导入 Jaeger/Tempo/Langfuse/Phoenix 等支持 OTLP 的后端。
+- **Ragas / DeepEval**：`prooftrail export-eval --results results.json --format ragas|deepeval --output samples.jsonl` 导出兼容 JSONL（`user_input`/`response`/`reference`/`retrieved_contexts` 或 `input`/`actual_output`/`expected_output`/`retrieval_context`）。
+- **Anthropic Claude SDK**：`prooftrail.adapters.anthropic_sdk.build_anthropic_adapter` 使用官方 `anthropic` SDK（默认 `claude-opus-5-6`，支持工具循环、fallback beta 与 Trace 记录）。
+- **BFCL 真实数据集**：`benchmarks/bfcl/cases_100.jsonl` + `scripts/run_bfcl_benchmark.py` 支持两版 Prompt 对比评测（需要有效 `ANTHROPIC_API_KEY` 并清除错误的 `ANTHROPIC_BASE_URL`）。
 
 ## 快速开始
 
@@ -114,7 +143,7 @@ cat .prooftrail/runs/<run_id>/report.md
 prooftrail serve
 ```
 
-`prooftrail serve` 默认监听 `127.0.0.1:8787` 并自动打开浏览器，可用 `--host --port --no-open --output --db` 调整。
+`prooftrail serve` 默认监听 `127.0.0.1:8787` 并自动打开浏览器（FastAPI + Pydantic 实现，OpenAPI 文档在 `/docs`），可用 `--host --port --no-open --output --db` 调整。
 
 其他常用命令：
 
@@ -454,6 +483,7 @@ prooftrail run \
 | `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |
 | `prooftrail review` | 记录人工复核结论 | `--run-id --case-id --decision --conclusion [--db]` |
 | `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |
+| `prooftrail export-eval` | 导出 Ragas / DeepEval 兼容 JSONL | `--results results.json --format ragas\|deepeval --output samples.jsonl` |
 | `prooftrail validate` | 运行前校验测试集与 metadata 配置 | `--cases [--suite]` |
 | `prooftrail review-stats` | 人工复核与自动结论的一致率/混淆统计 | `--run-id [--output .json] [--db]` |
 | `prooftrail runs list` | 列出数据库中已保存的运行 | `[--json] [--db]` |
@@ -470,6 +500,7 @@ prooftrail run \
 ├── results.json        # 事实源：run 信息 + summary + 每个 case 的 checks / trace / 指标
 ├── report.md           # 由 results.json 渲染的 Markdown 报告
 ├── report.html         # 自包含 HTML 仪表盘（核心指标、筛选/搜索、用例明细）
+├── traces.otlp.json    # OpenTelemetry OTLP JSON（gen_ai.* 语义约定）
 └── review_queue.jsonl  # 待人工复核：硬失败 + 软告警/候选用例
 ```
 
@@ -512,13 +543,19 @@ src/prooftrail/
 ├── engine.py        # 并发执行 / 重试 / 超时 / trials / 一致性 / 结果汇总
 ├── policy.py        # 策略门禁：阈值、分场景、基线回归限制
 ├── review.py        # 人工复核统计：一致率、误报/漏报混淆矩阵
-├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
+├── store.py         # SQLAlchemy 2.0 存储层（SQLite WAL 默认 / PostgreSQL 可选）+ 断点恢复校验 + 人工复核
+├── bfcl.py          # BFCL 数据集 schema 转换与工具调用判分
+├── otel.py          # OpenTelemetry OTLP JSON 导出（gen_ai.* 语义约定）
+├── interop.py       # Ragas / DeepEval 兼容样本导出
 ├── locking.py       # 跨平台运行互斥文件锁
-├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比
-├── report.py        # results.json + report.md + review_queue.jsonl + 对比报告
+├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、配对统计与基线对比
+├── report.py        # results.json + report.md + HTML + OTLP + review_queue
 ├── html_report.py   # 自包含 HTML 仪表盘渲染（内联 CSS/JS，零外部依赖）
-├── webui.py         # 本地 Web 评测台（form + /api/run + 报告静态服务）
-└── cli.py           # run / release / compare / gate / review / export / validate / runs / report
+├── webui.py         # FastAPI + Pydantic 本地评测 API 与静态页面服务
+└── cli.py           # run / release / compare / gate / review / export / validate / runs / report / serve
+alembic.ini · migrations/   # Alembic 迁移配置与初始 schema
+Dockerfile · docker-compose.yml  # Postgres 16 + Prooftrail Web 部署示例
+benchmarks/bfcl/   # BFCL simple_python 前 100 条用例与基准脚本
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
 ├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / echo.jsonl

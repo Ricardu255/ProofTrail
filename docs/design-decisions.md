@@ -60,11 +60,11 @@
 
 **原因**：人工阅读与机器消费解耦；指标可以在不重跑 Agent 的情况下从记录重算；回归对比与 CI 门禁都只需要稳定 JSON 结构。
 
-## ADR-9 零运行时依赖 + 可选依赖分层
+## ADR-9 分层依赖：核心评估轻量，存储与接口可替换
 
-**决策**：核心、规则、存储、报告、LLM 语义客户端全部使用标准库（`urllib` 调 OpenAI-compatible 接口）；只有真实 OpenAI Agents SDK 适配器需要可选依赖 `openai`，在构造时才导入。
+**决策**：评测核心（models/rules/behavior/metrics）保持轻量、无外部服务依赖；存储层采用 SQLAlchemy 2.0 Core + Alembic（默认 SQLite，可选 PostgreSQL），本地 Web 层采用 FastAPI + Pydantic + Uvicorn，LLM 语义客户端仍使用标准库 `urllib`；真实 Agent SDK（openai/anthropic）作为可选依赖延迟导入。OTLP 导出与 Ragas/DeepEval 互操作只做数据格式转换，不把第三方评测框架引入核心判定。
 
-**原因**：降低安装与 CI 成本，保证“无 Key 可复现”；可选能力通过 `pip install -e ".[openai]"` 显式开启。
+**原因**：数据库/接口层使用成熟组件可以降低维护成本、提供迁移与 OpenAPI 等工程能力；同时把领域 Agent 接入、LLM 评判与第三方生态留在边界层，避免核心规则被框架绑定。
 
 ## ADR-10 不做自动演化、容器与 Diff 选测试
 

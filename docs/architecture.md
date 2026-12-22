@@ -49,18 +49,18 @@ report.py 只消费 engine 产出的 JSON 文档；adapters/ 是唯一外部边�
    - 失败重试耗尽后生成 `execution_error` 硬失败记录，不中断其他 case。
 5. 对每条轨迹运行结构、行为、工具预设与反馈检查；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
 6. 全部结束后检查 `trace_id` 全局唯一性（重复则在两个 case 上追加硬失败 `unique_trace_id`），`finish_run`，计算指标并返回文档。
-7. CLI 把文档写入 `results.json`、`report.md`、`report.html` 与 `review_queue.jsonl`；`html_report.py` 只消费文档渲染零依赖仪表盘。`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
+7. CLI 把文档写入 `results.json`、`report.md`、`report.html`、`traces.otlp.json` 与 `review_queue.jsonl`；`html_report.py` 只消费文档渲染仪表盘，`otel.py` 把记录转换为 OTLP/GenAI spans，`interop.py` 导出 Ragas/DeepEval 样本。`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
 
 ## 4. 存储模型
 
-SQLite（WAL、`check_same_thread=False`、线程内加锁）：
+`store.py` 使用 SQLAlchemy 2.0 Core 定义元数据，默认 SQLite（WAL、`check_same_thread=False`、线程内加锁），也可通过 `PROOFTRAIL_DATABASE_URL` 或 `ResultStore(url=...)` 指向 PostgreSQL；Alembic 位于 `migrations/`：
 
 - `runs(run_id PK, adapter, suite, source, status, started_at, finished_at, metadata_json)`
-- `case_results(run_id, case_id, hard_pass, soft_warning_count, result_json, PK(run_id, case_id))`
+- `case_results(id PK, run_id, case_id, hard_pass, soft_warning_count, result_json, UNIQUE(run_id, case_id))`
 - `run_cases(run_id, case_id, case_sha256, PK(run_id, case_id))`
 - `reviews(run_id, case_id, decision, conclusion, reviewed_at, PK(run_id, case_id))`（人工最终结论，与自动报告分开保存）
 
-run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁实现，进程退出自动释放策略基于 TTL。
+run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁实现（单机场景），进程退出自动释放策略基于 TTL。写入通过 SQLAlchemy 事务与 dialect upsert（SQLite/PostgreSQL）；本地 Web 层基于 FastAPI + Pydantic，`create_app()` 暴露页面、`/api/run`、`/api/health`、`/openapi.json` 与 `/runs/{path}` 静态产物。
 
 ## 5. 判定分层
 
