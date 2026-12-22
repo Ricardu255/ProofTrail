@@ -182,6 +182,30 @@ def _record_trials(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     ]
 
 
+def _flaky_cases(records: Sequence[Mapping[str, Any]]) -> dict[str, list[bool]]:
+    flaky: dict[str, list[bool]] = {}
+    for record in records:
+        outcomes = record.get("trial_hard_passes")
+        if not isinstance(outcomes, list) or len(outcomes) <= 1:
+            continue
+        values = [bool(value) for value in outcomes]
+        if len(set(values)) > 1:
+            case_id = str((record.get("case") or {}).get("case_id", "?"))
+            flaky[case_id] = values
+    return flaky
+
+
+def _pass_k_rows(summary: Mapping[str, Any]) -> dict[int, Mapping[str, Any]]:
+    rows: dict[int, Mapping[str, Any]] = {}
+    for row in summary.get("pass_at_k") or []:
+        if isinstance(row, Mapping):
+            try:
+                rows[int(row.get("k", 0))] = row
+            except (TypeError, ValueError):
+                continue
+    return rows
+
+
 def _record_output(record: Mapping[str, Any]) -> str:
     trace = record.get("trace") or {}
     value = trace.get("final_output", "")
@@ -724,6 +748,44 @@ def compare_documents(
     )
     ci95 = paired_bootstrap_ci(base_outcomes, cand_outcomes)
     p_value = mcnemar_exact_p(len(regressions), len(improvements))
+    base_rel = base_summary.get("reliability") or {}
+    cand_rel = cand_summary.get("reliability") or {}
+    base_k_rows = _pass_k_rows(base_summary)
+    cand_k_rows = _pass_k_rows(cand_summary)
+    pass_k_comparison: list[dict[str, Any]] = []
+    for k in sorted(set(base_k_rows) | set(cand_k_rows)):
+        base_row = base_k_rows.get(k) or {}
+        cand_row = cand_k_rows.get(k) or {}
+        pass_k_comparison.append(
+            {
+                "k": k,
+                "baseline_pass_at_k": base_row.get("pass_at_k"),
+                "candidate_pass_at_k": cand_row.get("pass_at_k"),
+                "baseline_pass_all_at_k": base_row.get("pass_all_at_k"),
+                "candidate_pass_all_at_k": cand_row.get("pass_all_at_k"),
+            }
+        )
+    base_flaky = _flaky_cases(base_results)
+    cand_flaky = _flaky_cases(cand_results)
+    base_agreement = base_rel.get("trial_agreement_rate")
+    cand_agreement = cand_rel.get("trial_agreement_rate")
+    reliability = {
+        "max_trials_before": int(base_rel.get("max_trials", 1) or 1),
+        "max_trials_after": int(cand_rel.get("max_trials", 1) or 1),
+        "trial_agreement_before": base_agreement,
+        "trial_agreement_after": cand_agreement,
+        "trial_agreement_delta": (
+            round(float(cand_agreement) - float(base_agreement), 4)
+            if base_agreement is not None and cand_agreement is not None
+            else None
+        ),
+        "pass_at_k": pass_k_comparison,
+        "flaky_cases_before": sorted(base_flaky),
+        "flaky_cases_after": sorted(cand_flaky),
+        "new_flaky_cases": sorted(set(cand_flaky) - set(base_flaky)),
+        "fixed_flaky_cases": sorted(set(base_flaky) - set(cand_flaky)),
+        "flaky_outcomes": {"baseline": base_flaky, "candidate": cand_flaky},
+    }
     statistics = {
         "metric": "hard_pass_rate",
         "paired_cases": len(common_cases),
@@ -744,6 +806,7 @@ def compare_documents(
         "metric_deltas": metric_deltas,
         "dimension_deltas": dimension_deltas,
         "statistics": statistics,
+        "reliability": reliability,
         "case_diffs": case_diffs,
         "regressions": regressions,
         "improvements": improvements,

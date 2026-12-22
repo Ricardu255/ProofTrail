@@ -315,6 +315,41 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
             f"95% CI [{float(ci[0]) * 100:+.1f}%, {float(ci[1]) * 100:+.1f}%]，"
             f"McNemar p={float(statistics.get('p_value', 1.0)):.4f}（{significance}）",
         ]
+    reliability = comparison.get("reliability") or {}
+    if reliability:
+        def _rate(value: Any) -> str:
+            return "n/a" if value is None else f"{float(value) * 100:.1f}%"
+
+        lines += ["", "## 稳定性对比", ""]
+        lines.append(
+            f"- 最大 trial 次数：{reliability.get('max_trials_before', 1)} → "
+            f"{reliability.get('max_trials_after', 1)}"
+        )
+        agreement = (
+            f"- trial 结果一致率：{_rate(reliability.get('trial_agreement_before'))} → "
+            f"{_rate(reliability.get('trial_agreement_after'))}"
+        )
+        if reliability.get("trial_agreement_delta") is not None:
+            agreement += f"（{float(reliability['trial_agreement_delta']) * 100:+.1f}%）"
+        lines.append(agreement)
+        for row in reliability.get("pass_at_k") or []:
+            lines.append(
+                f"- k={row.get('k')}：至少一次通过 "
+                f"{_rate(row.get('baseline_pass_at_k'))} → {_rate(row.get('candidate_pass_at_k'))}；"
+                f"全部通过 {_rate(row.get('baseline_pass_all_at_k'))} → "
+                f"{_rate(row.get('candidate_pass_all_at_k'))}"
+            )
+        before_flaky = reliability.get("flaky_cases_before") or []
+        after_flaky = reliability.get("flaky_cases_after") or []
+        lines.append(f"- flaky 用例：基线 {len(before_flaky)} 个，候选 {len(after_flaky)} 个")
+        if reliability.get("new_flaky_cases"):
+            lines.append(
+                "- 新增不稳定用例：" + ", ".join(map(str, reliability["new_flaky_cases"]))
+            )
+        if reliability.get("fixed_flaky_cases"):
+            lines.append(
+                "- 已稳定用例：" + ", ".join(map(str, reliability["fixed_flaky_cases"]))
+            )
     lines += [
         "",
         "## Metric deltas",

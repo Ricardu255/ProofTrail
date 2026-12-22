@@ -201,6 +201,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <span id="compare-runs" class="result-line"></span>
       </div>
       <div id="compare-stats" class="result-line" style="margin-bottom:8px" hidden></div>
+      <div id="compare-reliability" class="result-line" style="margin-bottom:8px" hidden></div>
       <div id="compare-dataset" class="notice" hidden></div>
       <div class="compare-grid">
         <div class="compare-col">
@@ -269,6 +270,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var compareVerdict = document.getElementById("compare-verdict");
   var compareRuns = document.getElementById("compare-runs");
   var compareStats = document.getElementById("compare-stats");
+  var compareReliability = document.getElementById("compare-reliability");
   var compareDataset = document.getElementById("compare-dataset");
   var reasonsImproved = document.getElementById("reasons-improved");
   var reasonsRegressed = document.getElementById("reasons-regressed");
@@ -777,6 +779,27 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         " / 退化 " + (stats.regressions || 0) + "）";
     } else {
       compareStats.hidden = true;
+    }
+    var rel = comparison.reliability || {};
+    var hasMultiTrial = (rel.max_trials_before || 1) > 1 || (rel.max_trials_after || 1) > 1;
+    if (hasMultiTrial || (rel.new_flaky_cases && rel.new_flaky_cases.length) ||
+        (rel.fixed_flaky_cases && rel.fixed_flaky_cases.length)) {
+      var relParts = [];
+      function rate(value) {
+        return value === null || value === undefined ? "n/a" : (Number(value) * 100).toFixed(1) + "%";
+      }
+      relParts.push("稳定性：trial 一致率 " + rate(rel.trial_agreement_before) + " → " +
+        rate(rel.trial_agreement_after));
+      if (rel.new_flaky_cases && rel.new_flaky_cases.length) {
+        relParts.push("新增不稳定用例 " + rel.new_flaky_cases.join(", "));
+      }
+      if (rel.fixed_flaky_cases && rel.fixed_flaky_cases.length) {
+        relParts.push("已稳定用例 " + rel.fixed_flaky_cases.join(", "));
+      }
+      compareReliability.hidden = false;
+      compareReliability.textContent = relParts.join(" · ");
+    } else {
+      compareReliability.hidden = true;
     }
     var dataset = comparison.dataset || {};
     if (dataset.match === false) {

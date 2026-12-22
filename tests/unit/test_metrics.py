@@ -387,6 +387,39 @@ def test_compare_documents_paired_statistics_significance():
     assert one_flip["significant"] is False
 
 
+def test_compare_documents_reliability_and_flaky_cases():
+    baseline = _doc(
+        "base",
+        [
+            _record("c1", True, trials=[True, False]),
+            _record("c2", True, trials=[True, True]),
+        ],
+    )
+    candidate = _doc(
+        "cand",
+        [
+            _record("c1", True, trials=[True, True]),
+            _record("c2", True, trials=[True, False]),
+        ],
+    )
+    reliability = compare_documents(baseline, candidate)["reliability"]
+    assert reliability["max_trials_before"] == 2
+    assert reliability["max_trials_after"] == 2
+    assert reliability["trial_agreement_before"] == 0.5
+    assert reliability["trial_agreement_after"] == 0.5
+    assert reliability["trial_agreement_delta"] == 0.0
+    assert reliability["flaky_cases_before"] == ["c1"]
+    assert reliability["flaky_cases_after"] == ["c2"]
+    assert reliability["new_flaky_cases"] == ["c2"]
+    assert reliability["fixed_flaky_cases"] == ["c1"]
+    assert reliability["flaky_outcomes"]["baseline"] == {"c1": [True, False]}
+    assert reliability["flaky_outcomes"]["candidate"] == {"c2": [True, False]}
+    assert len(reliability["pass_at_k"]) == 2
+    assert reliability["pass_at_k"][-1]["k"] == 2
+    assert reliability["pass_at_k"][-1]["baseline_pass_all_at_k"] == 0.5
+    assert reliability["pass_at_k"][-1]["candidate_pass_all_at_k"] == 0.5
+
+
 def test_compare_documents_case_output_and_tool_diffs():
     def rec(case_id, output, tool_name=None):
         record = _record(case_id, True, final=output)

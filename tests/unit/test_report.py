@@ -133,6 +133,8 @@ def test_render_compare_shows_improved_reasons():
     assert "状态：**一致**" in text
     assert "## 配对统计" in text
     assert "McNemar p=1.0000（不显著）" in text
+    assert "## 稳定性对比" in text
+    assert "flaky 用例：基线 0 个，候选 0 个" in text
     assert "## 变化原因" in text
     assert "## 用例差异详情" in text
     assert "`c1`（变好）" in text

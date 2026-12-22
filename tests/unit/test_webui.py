@@ -60,6 +60,7 @@ def test_render_ui_has_unified_form_and_tool_controls():
     assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
     assert 'id="tool-panel"' in html or 'id="task-list"' in html
     assert 'id="compare-stats"' in html
+    assert 'id="compare-reliability"' in html
     assert 'id="compare-diffs"' in html
     assert 'id="task-list"' in html
     assert 'id="tools-block"' in html
@@ -236,6 +237,10 @@ def test_ui_api_compares_with_previous_version_and_explains(ui_server):
     assert stats["delta"] == 1.0
     assert stats["p_value"] == 1.0
     assert stats["significant"] is False
+    reliability = comparison["reliability"]
+    assert reliability["max_trials_before"] == 1
+    assert reliability["max_trials_after"] == 1
+    assert reliability["new_flaky_cases"] == []
     diffs = comparison["case_diffs"]
     assert len(diffs) == 1
     assert diffs[0]["case_id"] == "ui-001"
