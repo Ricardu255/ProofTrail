@@ -51,6 +51,39 @@ def test_evaluate_semantics_all_criteria_pass():
     assert "Criterion (answer_relevance)" in reviewer.prompts[0]
 
 
+def test_evaluate_semantics_reads_question_from_messages_input():
+    case = _case(
+        input={
+            "messages": [
+                {"role": "system", "content": "be concise"},
+                {"role": "user", "content": "What was Q3 revenue?"},
+            ]
+        }
+    )
+    reviewer = FakeReviewer([{"verdict": "PASS", "score": 1.0, "reason": "relevant"}])
+    rows = evaluate_semantics(case, _trace(), reviewer, ["answer_relevance"])
+    assert rows[0]["verdict"] == "PASS"
+    assert "What was Q3 revenue?" in reviewer.prompts[0]
+
+    multimodal = _case(
+        input={
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "part one"},
+                        {"type": "text", "text": "part two"},
+                    ],
+                }
+            ]
+        }
+    )
+    reviewer2 = FakeReviewer([{"verdict": "PASS", "score": 1.0}])
+    evaluate_semantics(multimodal, _trace(), reviewer2, ["answer_relevance"])
+    assert "part one" in reviewer2.prompts[0]
+    assert "part two" in reviewer2.prompts[0]
+
+
 def test_evaluate_semantics_skips_missing_inputs_and_reviewer():
     rows = evaluate_semantics(_case(), _trace(), None)
     assert all(row["verdict"] == "SKIPPED" for row in rows)

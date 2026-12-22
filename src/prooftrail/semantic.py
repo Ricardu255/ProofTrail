@@ -37,6 +37,22 @@ class JsonReviewer(Protocol):
 def _question(case: EvalCase) -> str | None:
     payload = case.input
     if isinstance(payload, Mapping):
+        messages = payload.get("messages")
+        if isinstance(messages, list):
+            for message in reversed(messages):
+                if not isinstance(message, Mapping) or message.get("role") != "user":
+                    continue
+                content = message.get("content")
+                if isinstance(content, str) and content.strip():
+                    return content
+                if isinstance(content, list):
+                    parts = [
+                        str(part.get("text", ""))
+                        for part in content
+                        if isinstance(part, Mapping) and part.get("text")
+                    ]
+                    if parts:
+                        return "\n".join(parts)
         for key in ("message", "question", "query", "prompt"):
             if payload.get(key):
                 return str(payload[key])
