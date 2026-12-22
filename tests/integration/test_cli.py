@@ -214,6 +214,39 @@ def test_cli_gate_command(tmp_path):
     )
 
 
+def test_cli_release_example_suites(tmp_path):
+    code = main(
+        [
+            "release",
+            "--adapter",
+            str(ROOT / "examples" / "adapters" / "replay_adapter.py"),
+            "--regression",
+            str(ROOT / "examples" / "cases" / "regression.json"),
+            "--smoke",
+            str(ROOT / "examples" / "cases" / "smoke.json"),
+            "--full",
+            str(ROOT / "examples" / "cases" / "full.json"),
+            "--source",
+            "offline",
+            "--db",
+            str(tmp_path / "eval.db"),
+            "--output",
+            str(tmp_path / "runs"),
+            "--release-id",
+            "example-release",
+            "--workers",
+            "2",
+        ]
+    )
+    assert code == 0
+    release = json.loads(
+        (tmp_path / "runs" / "example-release" / "release.json").read_text(encoding="utf-8")
+    )
+    assert release["status"] == "passed"
+    assert [stage["suite"] for stage in release["stages"]] == ["regression", "smoke", "full"]
+    assert [stage["case_count"] for stage in release["stages"]] == [4, 9, 15]
+
+
 def test_cli_validate_command(tmp_path, capsys):
     code = main(["validate", "--cases", str(ROOT / "examples" / "cases" / "smoke.json")])
     assert code == 0

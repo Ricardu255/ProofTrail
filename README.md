@@ -114,9 +114,9 @@ prooftrail export --run-id <run_id> --kind few_shot --output few_shot.jsonl
 # 分阶段发布门禁：regression → smoke → full，失败即停
 prooftrail release \
   --adapter examples/adapters/replay_adapter.py \
-  --regression path/to/regression.jsonl \
-  --smoke path/to/smoke.jsonl \
-  --full path/to/full.jsonl \
+  --regression examples/cases/regression.json \
+  --smoke examples/cases/smoke.json \
+  --full examples/cases/full.json \
   --source offline
 
 # 断点恢复：同一 run_id + run_identity 复用已完成 case
@@ -379,7 +379,7 @@ src/prooftrail/
 └── cli.py           # run / release / compare / gate / review / export
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
-├── cases/           # smoke.json / echo.jsonl
+├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / echo.jsonl
 ├── policy.json      # 阈值与分场景门禁示例
 ├── policy-regression.json
 └── pricing.json
