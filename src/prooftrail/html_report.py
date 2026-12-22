@@ -11,23 +11,23 @@ from typing import Any
 _CSS = """
 :root{
   color-scheme: light;
-  --bg:#f2f7f5;
-  --surface:#ffffff;
-  --surface-soft:#f7fbf9;
-  --ink:#16241f;
-  --muted:#50655e;
-  --border:#d9e6e1;
-  --accent:#0f766e;
-  --accent-strong:#0b5f58;
-  --accent-soft:#e2f2ee;
-  --ok:#0f6b44;
-  --ok-bg:#e4f5ec;
-  --bad:#a31f17;
-  --bad-bg:#fdeceb;
-  --warn:#8a5a00;
-  --warn-bg:#fff3d6;
+  --bg:#f2ede3;
+  --surface:#faf7f0;
+  --surface-soft:#f5f0e5;
+  --ink:#26231c;
+  --muted:#6a6154;
+  --border:#e0d8c8;
+  --accent:#2b6f5c;
+  --accent-strong:#1f5948;
+  --accent-soft:#e3efe8;
+  --ok:#256b47;
+  --ok-bg:#e3efe4;
+  --bad:#a33a2c;
+  --bad-bg:#f9e7e2;
+  --warn:#8a6415;
+  --warn-bg:#f7ebcd;
   --radius:18px;
-  --shadow:0 1px 2px rgba(18,52,44,.05), 0 10px 28px rgba(18,52,44,.05);
+  --shadow:0 1px 2px rgba(60,48,30,.05), 0 10px 26px rgba(60,48,30,.06);
 }
 *{box-sizing:border-box}
 html{font-size:16px}
@@ -37,13 +37,13 @@ body{
   font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;
 }
 [hidden]{display:none!important}
-.topbar{background:rgba(255,255,255,.94);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.topbar{background:rgba(250,247,240,.94);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
 .topbar-inner{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 4px}
 .brand{font-size:20px;font-weight:750;color:var(--accent-strong)}
 .topbar-note{font-size:15px;color:var(--muted)}
 .nav{display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;padding-bottom:12px}
-.nav-link{font-size:16px;font-weight:600;color:var(--muted);text-decoration:none;padding:8px 14px;border-radius:10px;line-height:1.3}
+.nav-link{font-size:16px;font-weight:600;color:var(--muted);text-decoration:none;padding:8px 14px;border-radius:10px;line-height:1.3;transition:background-color .18s ease,color .18s ease}
 .nav-link:hover{background:var(--surface-soft);color:var(--ink)}
 .nav-link.active{background:var(--accent-soft);color:var(--accent-strong)}
 main.wrap{padding:30px 24px 64px}
@@ -51,6 +51,11 @@ main.wrap{padding:30px 24px 64px}
 .page-title{margin:0 0 6px;font-size:28px;line-height:1.3;font-weight:750;color:var(--ink)}
 .page-head .lead{margin:0}
 .empty-state{padding:16px 0;color:var(--muted);font-size:15.5px;margin:0}
+.page.page-enter{animation:pageIn .22s ease both}
+.page.page-exit{animation:pageOut .14s ease both}
+@keyframes pageIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@keyframes pageOut{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-3px)}}
+@keyframes softIn{from{opacity:0}to{opacity:1}}
 .hero{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:22px}
 .hero h1{margin:0 0 8px;font-size:32px;line-height:1.25;font-weight:750}
 .lead{margin:0;color:var(--muted);font-size:16px}
@@ -62,7 +67,8 @@ main.wrap{padding:30px 24px 64px}
 .badge.warn{background:var(--warn-bg);color:var(--warn)}
 .badge.neutral{background:var(--accent-soft);color:var(--accent-strong)}
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:0 0 26px}
-.kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow)}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow);transition:transform .18s ease,box-shadow .18s ease}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgba(60,48,30,.05),0 16px 32px rgba(60,48,30,.08)}
 .kpi-label{font-size:15px;color:var(--muted);margin-bottom:8px}
 .kpi-value{font-size:32px;font-weight:750;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
 .kpi-value.ok{color:var(--accent-strong)}
@@ -85,20 +91,22 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .dims{display:flex;flex-direction:column;gap:16px}
 .dim-row{display:grid;grid-template-columns:minmax(120px,170px) minmax(160px,1fr) auto;gap:16px;align-items:center}
 .dim-name{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
-.bar{height:10px;border-radius:999px;background:#e6efec;overflow:hidden}
-.bar>span{display:block;height:100%;border-radius:999px;background:var(--accent)}
-.bar>span.warn{background:#c98a12}
-.bar>span.bad{background:#c23b2f}
+.bar{height:10px;border-radius:999px;background:#e9e2d4;overflow:hidden}
+.bar>span{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .35s ease}
+.bar>span.warn{background:#c9911d}
+.bar>span.bad{background:#bf4f3d}
 .dim-val{font-size:15.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .dim-val b{color:var(--ink)}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.filter-btn{font:inherit;font-size:15px;padding:8px 14px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink);cursor:pointer}
-.filter-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
+.filter-btn{font:inherit;font-size:15px;padding:8px 14px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--ink);cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease}
+.filter-btn:hover{background:var(--surface-soft)}
+.filter-btn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fdfbf5;font-weight:650}
 .search{font:inherit;font-size:15px;padding:9px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--ink);min-width:220px}
 .case-list{display:flex;flex-direction:column;gap:12px}
-details.case{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:0 18px}
+details.case{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:0 18px;transition:background-color .2s ease,border-color .2s ease}
 details.case[open]{background:var(--surface)}
-details.case.fail{border-color:#efc4c0}
+details.case[open] .case-body{animation:softIn .22s ease both}
+details.case.fail{border-color:#e6c3b9}
 summary.case-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;cursor:pointer;list-style:none}
 summary.case-summary::-webkit-details-marker{display:none}
 summary.case-summary::before{content:"▸";font-size:18px;color:var(--muted);transition:transform .15s ease}
@@ -121,7 +129,8 @@ footer{color:var(--muted);font-size:15px;padding:8px 0 0}
   .nav-link{padding:7px 11px;font-size:15.5px}
   main.wrap{padding:22px 18px 48px}
 }
-@media print{body{background:#fff}.topbar{position:static}.panel,.kpi{box-shadow:none}details.case{break-inside:avoid}}
+@media print{body{background:#faf7f0}.topbar{position:static}.panel,.kpi{box-shadow:none}details.case{break-inside:avoid}}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 """
 
 _LAYER_LABEL = {
@@ -700,10 +709,11 @@ def render_html(document: Mapping[str, Any]) -> str:
 (function () {
   var pages = Array.prototype.slice.call(document.querySelectorAll(".page"));
   var links = Array.prototype.slice.call(document.querySelectorAll(".nav-link"));
-  function showPage(name) {
-    var exists = pages.some(function (page) { return page.id === "page-" + name; });
-    var target = exists ? name : "overview";
-    pages.forEach(function (page) { page.hidden = page.id !== "page-" + target; });
+  var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  var exitTimer = null;
+  var enterTimer = null;
+
+  function updateNav(target) {
     links.forEach(function (link) {
       var active = link.getAttribute("data-page") === target;
       link.classList.toggle("active", active);
@@ -711,19 +721,54 @@ def render_html(document: Mapping[str, Any]) -> str:
       else link.removeAttribute("aria-current");
     });
   }
+
+  function showPage(name, animate) {
+    var exists = pages.some(function (page) { return page.id === "page-" + name; });
+    var target = exists ? name : "overview";
+    var targetPage = document.getElementById("page-" + target);
+    updateNav(target);
+    if (!targetPage) return;
+    var currentPage = null;
+    pages.forEach(function (page) { if (!page.hidden) currentPage = page; });
+    if (currentPage === targetPage) {
+      targetPage.hidden = false;
+      return;
+    }
+    window.clearTimeout(exitTimer);
+    window.clearTimeout(enterTimer);
+    pages.forEach(function (page) {
+      if (page !== currentPage && page !== targetPage) page.hidden = true;
+      page.classList.remove("page-enter", "page-exit");
+    });
+    if (!animate || reduceMotion || !currentPage) {
+      pages.forEach(function (page) { page.hidden = page !== targetPage; });
+      return;
+    }
+    currentPage.classList.add("page-exit");
+    exitTimer = window.setTimeout(function () {
+      currentPage.hidden = true;
+      currentPage.classList.remove("page-exit");
+      targetPage.hidden = false;
+      targetPage.classList.add("page-enter");
+      enterTimer = window.setTimeout(function () {
+        targetPage.classList.remove("page-enter");
+      }, 220);
+    }, 130);
+  }
+
   links.forEach(function (link) {
     link.addEventListener("click", function (event) {
       event.preventDefault();
       var name = link.getAttribute("data-page") || "overview";
-      if (window.location.hash === "#" + name) showPage(name);
+      if (window.location.hash === "#" + name) showPage(name, true);
       else window.location.hash = name;
       window.scrollTo(0, 0);
     });
   });
   window.addEventListener("hashchange", function () {
-    showPage((window.location.hash || "#overview").slice(1));
+    showPage((window.location.hash || "#overview").slice(1), true);
   });
-  showPage((window.location.hash || "#overview").slice(1));
+  showPage((window.location.hash || "#overview").slice(1), false);
 
   var cards = Array.prototype.slice.call(document.querySelectorAll("details.case"));
   var buttons = Array.prototype.slice.call(document.querySelectorAll(".filter-btn"));
