@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy import text
 
 from prooftrail.locking import exclusive_file_lock
 from prooftrail.store import ResultStore
@@ -91,8 +92,9 @@ def test_review_workflow(store):
 
 
 def test_wal_mode_enabled(store):
-    mode = store.connection.execute("PRAGMA journal_mode").fetchone()[0]
-    assert mode.lower() == "wal"
+    with store.engine.connect() as connection:
+        mode = connection.execute(text("PRAGMA journal_mode")).scalar_one()
+    assert str(mode).lower() == "wal"
 
 
 def test_list_runs_and_load_document(store):
