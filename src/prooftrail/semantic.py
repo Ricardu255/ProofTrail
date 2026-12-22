@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
-from .models import EvalCase, NormalizedTrace
+from .models import CheckResult, EvalCase, NormalizedTrace
 
 CRITERIA: dict[str, str] = {
     "answer_relevance": (
@@ -194,3 +194,75 @@ def evaluate_semantics(
             }
         )
     return results
+
+
+_FAILURE_TYPES = {"model", "prompt", "tool", "routing", "safety", "unknown"}
+
+
+def diagnose_failure(
+    case: EvalCase,
+    trace: NormalizedTrace,
+    checks: Sequence[CheckResult],
+    reviewer: JsonReviewer | None,
+) -> dict[str, Any]:
+    """Ask an LLM for an advisory failure diagnosis; never raises or gates."""
+    failed = [check for check in checks if not check.passed]
+    if not failed or reviewer is None:
+        return {}
+    payload = {
+        "task": case.input,
+        "expected": dict(case.expected),
+        "final_output": trace.final_output,
+        "failed_checks": [
+            {
+                "layer": check.layer,
+                "level": check.level,
+                "name": check.name,
+                "message": check.message,
+                "actual": check.actual,
+                "expected": check.expected,
+            }
+            for check in failed
+        ],
+        "events": [
+            {
+                "module": event.module,
+                "action": event.action,
+                "status": event.status,
+                "duration_ms": event.duration_ms,
+                "error": event.error,
+            }
+            for event in trace.events[:50]
+        ],
+    }
+    prompt = (
+        "You are diagnosing a failed agent evaluation case. Use only the supplied evidence. "
+        "Reply with a single JSON object only: "
+        '{"failure_type": "model"|"prompt"|"tool"|"routing"|"safety"|"unknown", '
+        '"summary": short string, "suspected_modules": [string], "suggestion": short string}.\n\n'
+        f"Evidence:\n{json.dumps(payload, ensure_ascii=False, indent=2)}"
+    )
+    try:
+        raw = reviewer.request_json(prompt)
+    except Exception as error:  # diagnosis is advisory and isolated
+        return {"authoritative": False, "error": str(error)}
+    if not isinstance(raw, Mapping):
+        return {"authoritative": False, "error": "diagnosis reply must be a JSON object"}
+    failure_type = str(raw.get("failure_type", "unknown")).strip().lower()
+    if failure_type not in _FAILURE_TYPES:
+        failure_type = "unknown"
+    raw_modules = raw.get("suspected_modules") or []
+    modules: list[str] = []
+    if isinstance(raw_modules, list):
+        modules = [
+            str(module).strip()
+            for module in raw_modules
+            if isinstance(module, str) and module.strip()
+        ][:10]
+    return {
+        "authoritative": False,
+        "failure_type": failure_type,
+        "summary": str(raw.get("summary", ""))[:500],
+        "suspected_modules": modules,
+        "suggestion": str(raw.get("suggestion", ""))[:1000],
+    }

@@ -1,8 +1,8 @@
 import pytest
 
 from prooftrail.llm import extract_json_object
-from prooftrail.models import EvalCase, NormalizedTrace
-from prooftrail.semantic import evaluate_semantics
+from prooftrail.models import CheckResult, EvalCase, NormalizedTrace
+from prooftrail.semantic import diagnose_failure, evaluate_semantics
 
 
 class FakeReviewer:
@@ -147,3 +147,59 @@ def test_extract_json_object_handles_code_fences_and_extra_text():
         extract_json_object("")
     with pytest.raises(ValueError):
         extract_json_object("[1, 2]")
+
+
+def _failed_check():
+    return CheckResult(
+        layer="structure",
+        level="hard",
+        name="keyword",
+        passed=False,
+        actual="nothing",
+        expected="Q4",
+        message="final_output failed contains",
+        dimension="correctness",
+    )
+
+
+def test_diagnose_failure_parses_advisory_json_and_sends_evidence():
+    reviewer = FakeReviewer(
+        [
+            {
+                "failure_type": "TOOL",
+                "summary": "search returned nothing",
+                "suspected_modules": ["SearchTool", "Planner", ""],
+                "suggestion": "check the search query builder",
+            }
+        ]
+    )
+    diagnosis = diagnose_failure(
+        _case(), _trace(), [_failed_check()], reviewer
+    )
+    assert diagnosis == {
+        "authoritative": False,
+        "failure_type": "tool",
+        "summary": "search returned nothing",
+        "suspected_modules": ["SearchTool", "Planner"],
+        "suggestion": "check the search query builder",
+    }
+    assert "final_output failed contains" in reviewer.prompts[0]
+    assert '"task"' in reviewer.prompts[0]
+
+
+def test_diagnose_failure_handles_no_failures_bad_types_and_errors():
+    assert diagnose_failure(_case(), _trace(), [], FakeReviewer([])) == {}
+    assert diagnose_failure(_case(), _trace(), [_failed_check()], None) == {}
+
+    weird = FakeReviewer(
+        [{"failure_type": "cosmic-ray", "summary": "x" * 900, "suspected_modules": "oops"}]
+    )
+    diagnosis = diagnose_failure(_case(), _trace(), [_failed_check()], weird)
+    assert diagnosis["failure_type"] == "unknown"
+    assert diagnosis["suspected_modules"] == []
+    assert len(diagnosis["summary"]) == 500
+
+    broken = diagnose_failure(
+        _case(), _trace(), [_failed_check()], FakeReviewer([RuntimeError("boom")])
+    )
+    assert broken == {"authoritative": False, "error": "boom"}

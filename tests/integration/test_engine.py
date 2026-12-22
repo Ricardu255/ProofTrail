@@ -212,6 +212,42 @@ class FailingReviewer:
         return {"verdict": "FAIL", "score": 0.0, "reason": "not good"}
 
 
+class DiagnosisReviewer:
+    def __init__(self):
+        self.prompts = []
+
+    def request_json(self, prompt):
+        self.prompts.append(prompt)
+        return {
+            "failure_type": "prompt",
+            "summary": "answer missed required keyword",
+            "suspected_modules": ["Responder"],
+            "suggestion": "add keyword instruction",
+        }
+
+
+def test_failure_diagnosis_is_advisory_and_only_for_failed_checks(store):
+    def call_agent(case, context):
+        return {"trace_id": case.case_id, "output": "bad" if case.case_id == "fail" else "expected"}
+
+    def read_trace(handle, case):
+        return NormalizedTrace(trace_id=handle["trace_id"], final_output=handle["output"])
+
+    gate = Rule(name="kw", actual="final_output", operator="contains", value="expected")
+    adapter = ProjectAdapter(name="diag", call_agent=call_agent, read_trace=read_trace, hard_gates=(gate,))
+    reviewer = DiagnosisReviewer()
+    engine = EvaluationEngine(adapter, store, reviewer=reviewer)
+    cases = [EvalCase(case_id="pass"), EvalCase(case_id="fail")]
+    doc = engine.run_suite(cases, suite="s")
+    by_id = {record["case"]["case_id"]: record for record in doc["results"]}
+    assert by_id["pass"]["llm_review"] == {}
+    diagnosis = by_id["fail"]["llm_review"]["diagnosis"]
+    assert diagnosis["authoritative"] is False
+    assert diagnosis["failure_type"] == "prompt"
+    assert by_id["fail"]["hard_pass"] is False
+    assert len(reviewer.prompts) == 1
+
+
 def test_semantic_judge_is_advisory_only(store):
     def call_agent(case, context):
         return {"output": "answer"}

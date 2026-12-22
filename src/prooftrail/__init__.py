@@ -16,7 +16,7 @@ from .models import (
 )
 from .openai_trace import load_openai_traces, normalize_openai_spans
 from .policy import evaluate_policy
-from .semantic import evaluate_semantics
+from .semantic import diagnose_failure, evaluate_semantics
 from .store import ResultStore
 
 __all__ = [
@@ -37,6 +37,7 @@ __all__ = [
     "case_manifest",
     "make_replay_adapter",
     "evaluate_semantics",
+    "diagnose_failure",
     "evaluate_policy",
     "load_openai_traces",
     "normalize_openai_spans",

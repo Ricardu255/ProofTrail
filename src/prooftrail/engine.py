@@ -23,7 +23,7 @@ from .models import (
     to_jsonable,
 )
 from .rules import structure_checks
-from .semantic import JsonReviewer, evaluate_semantics
+from .semantic import JsonReviewer, diagnose_failure, evaluate_semantics
 from .store import ResultStore
 
 _DEFAULT_BATCH_SIZE = 32
@@ -303,6 +303,10 @@ class EvaluationEngine:
                         "authoritative": False,
                         "error": str(error),
                     }
+            if self.reviewer and any(not check.passed for check in checks):
+                diagnosis = diagnose_failure(case, traces[0], checks, self.reviewer)
+                if diagnosis:
+                    llm_review = {**llm_review, "diagnosis": diagnosis}
             return CaseResult(
                 run_id=run_id,
                 suite=case.suite,

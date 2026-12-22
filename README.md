@@ -272,7 +272,8 @@ prooftrail run \
 
 - `--semantic-samples N` 会调用 N 次并多数投票，输出 `verdict`、平均 `score`、`agreement` 与 `reason`。
 - 缺少输入时标记 `SKIPPED`；模型返回非法 JSON/verdict 或调用失败时标记 `ERROR`，不会中断评测。
-- 结果保存在 `results.json` 的 `llm_review.semantic_evaluators`（`authoritative: false`），Markdown 报告只作为建议表展示。
+- 存在失败检查时，`--use-llm` 还会调用同一接口生成失败诊断，写入 `llm_review.diagnosis`：`failure_type`（`model` / `prompt` / `tool` / `routing` / `safety` / `unknown`）、`summary`、`suspected_modules`、`suggestion`；字段非法会被归一到安全默认值，调用失败只记录 `error`。
+- 结果保存在 `results.json` 的 `llm_review`（`authoritative: false`），Markdown/HTML 报告只作为建议展示，不影响 `hard_pass` 与策略门禁。
 
 ## Case 格式
 
