@@ -318,6 +318,33 @@ def check_feedback_and_review_loop() -> tuple[bool, dict[str, Any]]:
     }
 
 
+def check_example_release_pipeline() -> tuple[bool, dict[str, Any]]:
+    adapter = load_adapter(ROOT / "examples" / "adapters" / "replay_adapter.py")
+    stages = [
+        ("regression", load_cases(ROOT / "examples" / "cases" / "regression.json", "regression")),
+        ("smoke", load_cases(ROOT / "examples" / "cases" / "smoke.json", "smoke")),
+        ("full", load_cases(ROOT / "examples" / "cases" / "full.json", "full")),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        with ResultStore(Path(tmp) / "eval.db") as store:
+            engine = EvaluationEngine(adapter, store, workers=2)
+            result = engine.run_release(stages, source="offline", release_id="evidence-example")
+    suites = [stage["suite"] for stage in result["stages"]]
+    counts = [stage["case_count"] for stage in result["stages"]]
+    passed = (
+        result["status"] == "passed"
+        and suites == ["regression", "smoke", "full"]
+        and counts == [4, 9, 15]
+        and all(stage["hard_failures"] == 0 for stage in result["stages"])
+    )
+    return passed, {
+        "status": result["status"],
+        "stages": suites,
+        "case_counts": counts,
+        "task_success_rates": [stage["summary"]["task_success_rate"] for stage in result["stages"]],
+    }
+
+
 def check_pytest() -> tuple[bool, dict[str, Any]]:
     with tempfile.TemporaryDirectory() as basetemp:
         proc = subprocess.run(
@@ -346,6 +373,7 @@ def main() -> int:
         ("semantic_advisory_isolation", check_semantic_advisory_isolation),
         ("policy_gate", check_policy_gate),
         ("feedback_and_review_loop", check_feedback_and_review_loop),
+        ("example_release_pipeline", check_example_release_pipeline),
         ("pytest", check_pytest),
     ]
     results = []
