@@ -1,4 +1,4 @@
-"""Command-line interface: run / release / compare."""
+"""Command-line interface: run / release / compare / gate / review / export."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from .datasets import load_adapter, load_cases
 from .engine import EvaluationEngine
 from .llm import OpenAICompatibleClient
 from .metrics import compare_documents
+from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
 from .store import ResultStore
 
@@ -40,6 +41,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--run-id", default=None)
     run.add_argument("--resume", action="store_true")
     run.add_argument("--run-identity", default=None)
+    run.add_argument("--policy", type=Path, help="policy JSON evaluated after the run")
 
     release = commands.add_parser(
         "release", help="run regression, then smoke, then optional full; stop on hard failure"
@@ -54,6 +56,31 @@ def _build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--baseline", type=Path, required=True)
     compare.add_argument("--candidate", type=Path, required=True)
     compare.add_argument("--output", type=Path, help="optional markdown output path")
+
+    gate = commands.add_parser("gate", help="evaluate a results.json against a policy")
+    gate.add_argument("--results", type=Path, required=True)
+    gate.add_argument("--policy", type=Path, required=True)
+    gate.add_argument("--baseline", type=Path, help="required for policy.regression rules")
+    gate.add_argument("--output", type=Path, help="write markdown, or JSON if path ends with .json")
+
+    review = commands.add_parser("review", help="persist a human review decision")
+    review.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    review.add_argument("--run-id", required=True)
+    review.add_argument("--case-id", required=True)
+    review.add_argument(
+        "--decision",
+        required=True,
+        choices=("confirmed_badcase", "confirmed_good", "needs_followup"),
+    )
+    review.add_argument("--conclusion", required=True)
+
+    export = commands.add_parser(
+        "export", help="export reviewed cases as regression or few-shot candidates"
+    )
+    export.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    export.add_argument("--run-id", required=True)
+    export.add_argument("--kind", required=True, choices=("regression", "few_shot"))
+    export.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -106,9 +133,19 @@ def _cmd_run(args: argparse.Namespace) -> int:
         )
     finally:
         store.close()
+    policy_result: dict[str, Any] | None = None
+    if args.policy:
+        policy = json.loads(args.policy.read_text(encoding="utf-8"))
+        policy_result = evaluate_policy(document, policy)
+        document["policy_gate"] = policy_result
     artifacts = write_run_artifacts(document, args.output / document["run_id"])
     _print_run_brief(document, artifacts)
-    return 0 if document["status"] == "passed" else 1
+    if policy_result is not None:
+        print(f"  policy: {policy_result['status']} ({policy_result['passed']}/{policy_result['total']})")
+    passed = document["status"] == "passed" and (
+        policy_result is None or policy_result["status"] == "passed"
+    )
+    return 0 if passed else 1
 
 
 def _cmd_release(args: argparse.Namespace) -> int:
@@ -157,6 +194,94 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     return 1 if comparison["verdict"] == "regressed" else 0
 
 
+def _cmd_gate(args: argparse.Namespace) -> int:
+    document = json.loads(args.results.read_text(encoding="utf-8"))
+    policy = json.loads(args.policy.read_text(encoding="utf-8"))
+    baseline = (
+        json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
+    )
+    try:
+        result = evaluate_policy(document, policy, baseline)
+    except ValueError as error:
+        print(f"policy error: {error}", file=sys.stderr)
+        return 2
+    text = render_policy(result)
+    print(text)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        if args.output.suffix.lower() == ".json":
+            args.output.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        else:
+            args.output.write_text(text, encoding="utf-8")
+    return 0 if result["status"] == "passed" else 1
+
+
+def _cmd_review(args: argparse.Namespace) -> int:
+    store = ResultStore(args.db)
+    try:
+        saved = store.save_review(args.run_id, args.case_id, args.decision, args.conclusion)
+    except ValueError as error:
+        print(f"review error: {error}", file=sys.stderr)
+        return 2
+    finally:
+        store.close()
+    print(
+        f"review saved: run={saved['run_id']} case={saved['case_id']} "
+        f"decision={saved['decision']}"
+    )
+    return 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    store = ResultStore(args.db)
+    try:
+        reviews = store.list_reviews(args.run_id)
+        rows: list[dict[str, Any]] = []
+        for review in reviews:
+            result = store.get_case_result(args.run_id, review["case_id"])
+            if result is None:
+                continue
+            case = result.get("case") or {}
+            if args.kind == "regression" and review["decision"] == "confirmed_badcase":
+                rows.append(
+                    {
+                        "id": case.get("case_id"),
+                        "scenario": case.get("scenario", "default"),
+                        "input": result.get("input"),
+                        "expected": result.get("expected") or {},
+                        "metadata": {
+                            "source_run_id": args.run_id,
+                            "trace_id": (result.get("trace") or {}).get("trace_id"),
+                            "review_conclusion": review["conclusion"],
+                            "reviewed_at": review["reviewed_at"],
+                        },
+                    }
+                )
+            elif args.kind == "few_shot" and review["decision"] == "confirmed_good":
+                trace = result.get("trace") or {}
+                rows.append(
+                    {
+                        "case_id": case.get("case_id"),
+                        "scenario": case.get("scenario", "default"),
+                        "input": result.get("input"),
+                        "preferred_output": trace.get("final_output"),
+                        "trace_id": trace.get("trace_id"),
+                        "review_conclusion": review["conclusion"],
+                        "reviewed_at": review["reviewed_at"],
+                    }
+                )
+    finally:
+        store.close()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
+    )
+    print(f"exported {len(rows)} {args.kind} candidate(s) -> {args.output}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -166,6 +291,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_release(args)
     if args.command == "compare":
         return _cmd_compare(args)
+    if args.command == "gate":
+        return _cmd_gate(args)
+    if args.command == "review":
+        return _cmd_review(args)
+    if args.command == "export":
+        return _cmd_export(args)
     parser.print_help()
     return 2
 

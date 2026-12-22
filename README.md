@@ -11,7 +11,10 @@
   - 结构层 `structure`：`trace_id`、`final_output` 非空校验 + 适配器声明的 `Rule` DSL（点路径读取、`eq/ne/contains/not_contains/max/min/in/exists/regex`）。
   - 行为层 `behavior`：步骤数、重试次数、延迟预算、连续重复事件、模块错误；工具调用预设（必调、禁调、调用顺序子序列、最大调用次数、无工具错误、工具序列精确匹配）。
   - 一致性层 `consistency`：多 trial 时比较最终输出与工具调用序列。
+  - 反馈层 `feedback`：`trace.feedback` 中的隐式信号（`explicit_negative` / `repeated_question` / `rephrased`）只生成 `candidate` 复核项，不直接判失败。
 - **三级结论**：`hard`（发布门禁）、`soft`（质量告警）、`candidate`（人工复核候选）。**LLM 语义评判只写入 `llm_review`，永远不会影响硬门禁。**
+- **策略门禁（Policy Gate）**：用 JSON 声明最小样本数、任务成功率阈值、软告警上限、P95 延迟/平均成本/工具错误率上限、按 scenario 的样本与通过率要求，以及相对基线的成功率下降上限和允许的用例退化数；`gate` 命令或 `run --policy` 返回明确退出码。
+- **人工复核闭环**：每次运行输出 `review_queue.jsonl`（硬失败 + 软告警候选）；`review` 把人工结论写入 SQLite；`export` 导出 regression 候选或 few-shot 候选（JSONL），供下一轮测试集与 Prompt 使用。
 - **主流评测指标**（详见下方指标表）：任务成功率 + Wilson 95% 置信区间、pass@k / pass^k、工具调用精确匹配、延迟 P50/P95、Token 与成本、维度通过率、trial 一致性、LLM-as-judge 建议指标。
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
@@ -92,6 +95,21 @@ cat .prooftrail/runs/<run_id>/report.md
 prooftrail compare \
   --baseline .prooftrail/runs/<base_run>/results.json \
   --candidate .prooftrail/runs/<cand_run>/results.json
+
+# 策略门禁：阈值 + 分场景 + 可选基线回归限制
+prooftrail gate \
+  --results .prooftrail/runs/<run_id>/results.json \
+  --policy examples/policy.json \
+  --baseline .prooftrail/runs/<base_run>/results.json   # 仅回归策略需要
+
+# 运行后直接套策略门禁
+prooftrail run --adapter ... --cases ... --policy examples/policy.json
+
+# 人工复核与导出
+prooftrail review --run-id <run_id> --case-id sales-003 \
+  --decision confirmed_badcase --conclusion "tool retry was not logged"
+prooftrail export --run-id <run_id> --kind regression --output regression.jsonl
+prooftrail export --run-id <run_id> --kind few_shot --output few_shot.jsonl
 
 # 分阶段发布门禁：regression → smoke → full，失败即停
 prooftrail release \
@@ -178,11 +196,37 @@ ADAPTER = ProjectAdapter(
 | LLM-as-judge（建议） | `answer_relevance`、`reference_correctness`、`groundedness` | opt-in（`metadata.semantic_evaluators` + `--use-llm`），支持多采样多数投票，写入 `llm_review`，**不影响门禁** |
 | 分场景 | `scenarios.*` | 每个 scenario 的样本数、通过率、CI、P95 延迟、平均 token |
 | 分维度 | `checks.by_dimension` / `by_check` | 通过率 + CI + 平均分，失败归因到具体 check |
+| 反馈信号 | `feedback/*`（candidate） | 隐式负反馈只进入 `review_queue`，不改变硬门禁 |
 
 `--pricing` 示例：
 
 ```json
 {"input_per_1m": 0.27, "output_per_1m": 1.10, "currency": "USD"}
+```
+
+策略文件示例（`examples/policy.json`）：
+
+```json
+{
+  "min_cases": 9,
+  "min_task_success_rate": 1.0,
+  "max_soft_warnings": 2,
+  "max_p95_latency_ms": 5000,
+  "max_avg_cost": 1.0,
+  "max_tool_error_rate": 0.15,
+  "scenarios": {
+    "security": {"min_cases": 2, "min_pass_rate": 1.0}
+  }
+}
+```
+
+回归策略（`examples/policy-regression.json`，需配合 `--baseline`）：
+
+```json
+{
+  "min_task_success_rate": 0.9,
+  "regression": {"max_success_drop": 0.0, "allow_case_regressions": 0}
+}
 ```
 
 ## Case 格式
@@ -223,17 +267,23 @@ ADAPTER = ProjectAdapter(
 
 | 命令 | 作用 | 关键参数 |
 | --- | --- | --- |
-| `prooftrail run` | 运行单个测试集 | `--adapter --cases [--suite] [--run-id --resume --run-identity]` |
+| `prooftrail run` | 运行单个测试集 | `--adapter --cases [--suite] [--run-id --resume --run-identity] [--policy]` |
 | `prooftrail release` | 顺序门禁 regression → smoke → full | `--regression --smoke [--full] --release-id` |
 | `prooftrail compare` | 对比两个 `results.json` | `--baseline --candidate [--output]` |
+| `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |
+| `prooftrail review` | 记录人工复核结论 | `--run-id --case-id --decision --conclusion [--db]` |
+| `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |
 | 公共参数 | 执行与输出 | `--db --output --workers --retries --timeout --source --use-llm --semantic-samples --pricing` |
+
+退出码：`0` 通过；`1` 运行失败 / 策略未通过 / 检测到退化；`2` 参数或策略配置错误。
 
 输出目录结构：
 
 ```
 .prooftrail/runs/<run_id>/
-├── results.json   # 事实源：run 信息 + summary + 每个 case 的 checks / trace / 指标
-└── report.md      # 由 results.json 渲染的 Markdown 报告
+├── results.json        # 事实源：run 信息 + summary + 每个 case 的 checks / trace / 指标
+├── report.md           # 由 results.json 渲染的 Markdown 报告
+└── review_queue.jsonl  # 待人工复核：硬失败 + 软告警/候选用例
 ```
 
 ## 工程实践
@@ -262,18 +312,22 @@ src/prooftrail/
 ├── datasets.py      # 测试集加载校验、manifest SHA-256、adapter 动态加载
 ├── adapters/        # 适配器边界：mock 回放、OpenAI function-calling、示例
 ├── rules.py         # Rule DSL + 结构层检查
-├── behavior.py      # 行为层 + 工具调用预设
+├── behavior.py      # 行为层 + 工具调用预设 + 反馈层
 ├── semantic.py      # LLM-as-judge 语义评判（advisory）
 ├── llm.py           # 零依赖 OpenAI-compatible JSON 客户端
 ├── engine.py        # 并发执行 / 重试 / 超时 / trials / 一致性 / 结果汇总
-├── store.py         # SQLite WAL 持久化 + 断点恢复校验
+├── policy.py        # 策略门禁：阈值、分场景、基线回归限制
+├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
 ├── locking.py       # 跨平台运行互斥文件锁
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比
-├── report.py        # results.json + report.md + 对比报告
-└── cli.py           # run / release / compare
+├── report.py        # results.json + report.md + review_queue.jsonl + 对比报告
+└── cli.py           # run / release / compare / gate / review / export
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
-└── cases/           # smoke.json / echo.jsonl
+├── cases/           # smoke.json / echo.jsonl
+├── policy.json      # 阈值与分场景门禁示例
+├── policy-regression.json
+└── pricing.json
 tests/               # unit/ + integration/
 scripts/verify_evidence.py
 ```

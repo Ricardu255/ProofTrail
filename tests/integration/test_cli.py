@@ -37,6 +37,7 @@ def test_cli_run_writes_results_and_markdown(tmp_path, capsys):
     document = json.loads(results_path.read_text(encoding="utf-8"))
     assert document["status"] == "passed"
     assert document["summary"]["task_success_rate"] == 1.0
+    assert (out_dir / "review_queue.jsonl").exists()
     report = report_path.read_text(encoding="utf-8")
     assert "Headline metrics" in report
     assert "Task success rate" in report
@@ -104,3 +105,245 @@ def test_cli_compare_identical_and_regressed(tmp_path):
     )
     assert code == 1
     assert "Verdict: **regressed**" in out_md.read_text(encoding="utf-8")
+
+
+def test_cli_run_with_policy_and_review_queue(tmp_path):
+    args = _run_args(tmp_path, "policy-run") + [
+        "--policy",
+        str(ROOT / "examples" / "policy.json"),
+    ]
+    assert main(args) == 0
+    out_dir = tmp_path / "runs" / "policy-run"
+    document = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
+    assert document["policy_gate"]["status"] == "passed"
+    queue_path = out_dir / "review_queue.jsonl"
+    assert queue_path.exists()
+    rows = [json.loads(line) for line in queue_path.read_text(encoding="utf-8").splitlines() if line]
+    assert [row["case_id"] for row in rows] == ["sales-003"]
+    assert rows[0]["auto_result"] == "review_candidate"
+    assert rows[0]["human_decision"] == ""
+
+
+def test_cli_gate_command(tmp_path):
+    assert main(_run_args(tmp_path, "gate-run")) == 0
+    results_path = tmp_path / "runs" / "gate-run" / "results.json"
+
+    assert (
+        main(
+            [
+                "gate",
+                "--results",
+                str(results_path),
+                "--policy",
+                str(ROOT / "examples" / "policy.json"),
+            ]
+        )
+        == 0
+    )
+
+    strict = tmp_path / "strict-policy.json"
+    strict.write_text(json.dumps({"min_cases": 100}), encoding="utf-8")
+    out_json = tmp_path / "gate.json"
+    code = main(
+        [
+            "gate",
+            "--results",
+            str(results_path),
+            "--policy",
+            str(strict),
+            "--output",
+            str(out_json),
+        ]
+    )
+    assert code == 1
+    assert json.loads(out_json.read_text(encoding="utf-8"))["status"] == "failed"
+
+    assert (
+        main(
+            [
+                "gate",
+                "--results",
+                str(results_path),
+                "--policy",
+                str(ROOT / "examples" / "policy-regression.json"),
+                "--baseline",
+                str(results_path),
+            ]
+        )
+        == 0
+    )
+
+    regressed_path = tmp_path / "gate-regressed.json"
+    regressed = json.loads(results_path.read_text(encoding="utf-8"))
+    regressed["results"][0]["hard_pass"] = False
+    regressed_path.write_text(json.dumps(regressed, ensure_ascii=False), encoding="utf-8")
+    assert (
+        main(
+            [
+                "gate",
+                "--results",
+                str(regressed_path),
+                "--policy",
+                str(ROOT / "examples" / "policy-regression.json"),
+                "--baseline",
+                str(results_path),
+            ]
+        )
+        == 1
+    )
+    assert (
+        main(
+            [
+                "gate",
+                "--results",
+                str(results_path),
+                "--policy",
+                str(ROOT / "examples" / "policy-regression.json"),
+            ]
+        )
+        == 2
+    )
+
+
+def test_cli_review_and_export(tmp_path):
+    failing_path = tmp_path / "failing.jsonl"
+    failing_path.write_text(
+        json.dumps(
+            {
+                "id": "fail-001",
+                "scenario": "normal",
+                "input": "x",
+                "expected": {"keyword": "Q4"},
+                "metadata": {"trace": [], "final_answer": "nothing useful"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    db = tmp_path / "eval.db"
+    assert (
+        main(
+            [
+                "run",
+                "--adapter",
+                str(ROOT / "examples" / "adapters" / "replay_adapter.py"),
+                "--cases",
+                str(failing_path),
+                "--db",
+                str(db),
+                "--output",
+                str(tmp_path / "runs"),
+                "--source",
+                "offline",
+                "--run-id",
+                "rev-run",
+            ]
+        )
+        == 1
+    )
+    assert (
+        main(
+            [
+                "review",
+                "--db",
+                str(db),
+                "--run-id",
+                "rev-run",
+                "--case-id",
+                "fail-001",
+                "--decision",
+                "confirmed_badcase",
+                "--conclusion",
+                "missing required keyword",
+            ]
+        )
+        == 0
+    )
+    assert (
+        main(
+            [
+                "review",
+                "--db",
+                str(db),
+                "--run-id",
+                "rev-run",
+                "--case-id",
+                "missing-case",
+                "--decision",
+                "confirmed_badcase",
+                "--conclusion",
+                "x",
+            ]
+        )
+        == 2
+    )
+    regression_out = tmp_path / "regression.jsonl"
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(db),
+                "--run-id",
+                "rev-run",
+                "--kind",
+                "regression",
+                "--output",
+                str(regression_out),
+            ]
+        )
+        == 0
+    )
+    rows = [
+        json.loads(line)
+        for line in regression_out.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    assert len(rows) == 1
+    assert rows[0]["id"] == "fail-001"
+    assert rows[0]["metadata"]["review_conclusion"] == "missing required keyword"
+
+    assert main(_run_args(tmp_path, "good-run")) == 0
+    assert (
+        main(
+            [
+                "review",
+                "--db",
+                str(tmp_path / "eval.db"),
+                "--run-id",
+                "good-run",
+                "--case-id",
+                "chat-001",
+                "--decision",
+                "confirmed_good",
+                "--conclusion",
+                "answer is accurate",
+            ]
+        )
+        == 0
+    )
+    few_shot_out = tmp_path / "few_shot.jsonl"
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(tmp_path / "eval.db"),
+                "--run-id",
+                "good-run",
+                "--kind",
+                "few_shot",
+                "--output",
+                str(few_shot_out),
+            ]
+        )
+        == 0
+    )
+    few_shot_rows = [
+        json.loads(line)
+        for line in few_shot_out.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    assert len(few_shot_rows) == 1
+    assert few_shot_rows[0]["case_id"] == "chat-001"
+    assert "助手" in few_shot_rows[0]["preferred_output"]

@@ -31,10 +31,12 @@ from prooftrail import (  # noqa: E402
     ProjectAdapter,
     ResultStore,
     Rule,
+    evaluate_policy,
     load_adapter,
     load_cases,
 )
 from prooftrail._version import __version__  # noqa: E402
+from prooftrail.report import build_review_queue  # noqa: E402
 
 
 def check_smoke_suite() -> tuple[bool, dict[str, Any]]:
@@ -250,6 +252,72 @@ def check_semantic_advisory_isolation() -> tuple[bool, dict[str, Any]]:
     }
 
 
+def check_policy_gate() -> tuple[bool, dict[str, Any]]:
+    cases = load_cases(ROOT / "examples" / "cases" / "smoke.json")
+    adapter = load_adapter(ROOT / "examples" / "adapters" / "replay_adapter.py")
+    policy = json.loads((ROOT / "examples" / "policy.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as tmp:
+        with ResultStore(Path(tmp) / "eval.db") as store:
+            document = EvaluationEngine(adapter, store, workers=2).run_suite(
+                cases, suite="smoke", source="offline"
+            )
+    result = evaluate_policy(document, policy)
+    strict = evaluate_policy(document, {"min_cases": 100})
+    passed = result["status"] == "passed" and strict["status"] == "failed"
+    return passed, {
+        "policy": str(ROOT / "examples" / "policy.json"),
+        "checks_passed": result["passed"],
+        "checks_total": result["total"],
+        "status": result["status"],
+        "strict_policy_status": strict["status"],
+        "strict_failed_checks": [c["name"] for c in strict["checks"] if not c["passed"]],
+    }
+
+
+def check_feedback_and_review_loop() -> tuple[bool, dict[str, Any]]:
+    def call_agent(case: EvalCase, context: Any) -> dict[str, Any]:
+        return {"trace_id": case.case_id, "output": "bad answer"}
+
+    def read_trace(handle: dict[str, Any], case: EvalCase) -> NormalizedTrace:
+        return NormalizedTrace(
+            trace_id=handle["trace_id"],
+            final_output=handle["output"],
+            feedback={"explicit_negative": True},
+        )
+
+    gate = Rule(name="keyword", actual="final_output", operator="contains", value="expected")
+    adapter = ProjectAdapter(name="review", call_agent=call_agent, read_trace=read_trace, hard_gates=(gate,))
+    case = EvalCase.from_dict({"id": "c1", "input": "question", "expected": {"keyword": "expected"}})
+    with tempfile.TemporaryDirectory() as tmp:
+        with ResultStore(Path(tmp) / "eval.db") as store:
+            engine = EvaluationEngine(adapter, store)
+            document = engine.run_suite([case], suite="review", run_id="review-run")
+            queue = build_review_queue(document)
+            saved = store.save_review(
+                "review-run", "c1", "confirmed_badcase", "adapter returned bad answer"
+            )
+            stored_review = store.get_review("review-run", "c1")
+    record = document["results"][0]
+    feedback_checks = [c for c in record["checks"] if c["layer"] == "feedback"]
+    passed = (
+        record["hard_pass"] is False
+        and bool(feedback_checks)
+        and feedback_checks[0]["level"] == "candidate"
+        and len(queue) == 1
+        and queue[0]["auto_result"] == "hard_failure"
+        and saved["decision"] == "confirmed_badcase"
+        and stored_review is not None
+        and stored_review["conclusion"] == "adapter returned bad answer"
+    )
+    return passed, {
+        "hard_pass": record["hard_pass"],
+        "feedback_checks": [check["name"] for check in feedback_checks],
+        "review_queue_rows": len(queue),
+        "auto_result": queue[0]["auto_result"] if queue else None,
+        "stored_review": stored_review,
+    }
+
+
 def check_pytest() -> tuple[bool, dict[str, Any]]:
     with tempfile.TemporaryDirectory() as basetemp:
         proc = subprocess.run(
@@ -276,6 +344,8 @@ def main() -> int:
         ("release_gating", check_release_gating),
         ("resume_integrity", check_resume_integrity),
         ("semantic_advisory_isolation", check_semantic_advisory_isolation),
+        ("policy_gate", check_policy_gate),
+        ("feedback_and_review_loop", check_feedback_and_review_loop),
         ("pytest", check_pytest),
     ]
     results = []

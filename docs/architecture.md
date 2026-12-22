@@ -47,9 +47,9 @@ report.py 只消费 engine 产出的 JSON 文档；adapters/ 是唯一外部边�
    - 按 `metadata.trials` 收集多次轨迹；每次调用受 `retries` 与 `timeout_seconds` 约束；
    - 每次调用经守护线程执行以支持超时不再等待；
    - 失败重试耗尽后生成 `execution_error` 硬失败记录，不中断其他 case。
-5. 对每条轨迹运行结构、行为、工具预设检查；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
+5. 对每条轨迹运行结构、行为、工具预设与反馈检查；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
 6. 全部结束后检查 `trace_id` 全局唯一性（重复则在两个 case 上追加硬失败 `unique_trace_id`），`finish_run`，计算指标并返回文档。
-7. CLI 把文档写入 `results.json` 与 `report.md`；`compare` 对比两份 `results.json`。
+7. CLI 把文档写入 `results.json`、`report.md` 与 `review_queue.jsonl`；`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
 
 ## 4. 存储模型
 
@@ -58,6 +58,7 @@ SQLite（WAL、`check_same_thread=False`、线程内加锁）：
 - `runs(run_id PK, adapter, suite, source, status, started_at, finished_at, metadata_json)`
 - `case_results(run_id, case_id, hard_pass, soft_warning_count, result_json, PK(run_id, case_id))`
 - `run_cases(run_id, case_id, case_sha256, PK(run_id, case_id))`
+- `reviews(run_id, case_id, decision, conclusion, reviewed_at, PK(run_id, case_id))`（人工最终结论，与自动报告分开保存）
 
 run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁实现，进程退出自动释放策略基于 TTL。
 
@@ -70,6 +71,7 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 | `behavior` | hard | `max_steps`、`max_retries`、`max_latency_ms`、工具预设 | `metadata.system_constraints` / `metadata.tool_behavior` |
 | `behavior` | candidate | 连续重复事件、模块错误 | 自动推导 |
 | `consistency` | candidate | 多 trial 输出/工具序列一致性 | 自动推导 |
+| `feedback` | candidate | 隐式负反馈（explicit_negative / repeated_question / rephrased） | `trace.feedback` |
 | — | advisory | 语义评判（相关性/参考一致性/上下文支撑） | `metadata.semantic_evaluators` + `--use-llm` |
 
 `CaseResult.hard_pass` 要求无执行错误、所有 hard 检查通过、所有 trial 均通过。`soft` 与 `candidate` 只计入 `soft_warning_count`。
@@ -86,6 +88,16 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 - 一致性：trial 结果一致率、output/tool 一致性检查通过率；
 - 语义建议指标：按 criterion 聚合 PASS 率与平均分（跳过 SKIPPED）；
 - 场景：按 scenario 聚合样本数、通过率、CI、P95 延迟、平均 token。
+
+## 6.5 策略门禁与人工复核
+
+`policy.evaluate_policy(document, policy, baseline)` 只消费 `results.json` 结构：
+
+- 整体阈值：`min_cases`、`min_task_success_rate`、`max_soft_warnings`、`max_p95_latency_ms`、`max_avg_cost`、`max_tool_error_rate`；
+- 分场景：`scenarios.<name>.{min_cases, min_pass_rate}`（缺失场景按 0 样本处理）；
+- 回归：`regression.{max_success_drop, allow_case_regressions}`，需要同一套用例的 baseline 文档。
+
+`report.build_review_queue` 把硬失败与带软告警/候选的用例写入 `review_queue.jsonl`，人工通过 `review` 写入 `reviews` 表，`export` 从已审核记录生成 regression 候选（`confirmed_badcase`）或 few-shot 候选（`confirmed_good`）。框架不会自动修改测试集或生成模板之外的内容。
 
 ## 7. 扩展点
 

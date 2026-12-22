@@ -10,7 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 from ._version import __version__
-from .behavior import behavior_checks, tool_behavior_checks
+from .behavior import behavior_checks, feedback_checks, tool_behavior_checks
 from .datasets import case_manifest
 from .metrics import summarize_records
 from .models import (
@@ -361,6 +361,7 @@ class EvaluationEngine:
         )
         checks.extend(behavior_checks(case, trace))
         checks.extend(tool_behavior_checks(case, trace))
+        checks.extend(feedback_checks(trace))
         return checks
 
     def _consistency_checks(self, traces: Sequence[NormalizedTrace]) -> list[CheckResult]:

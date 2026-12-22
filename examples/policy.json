@@ -1,0 +1,12 @@
+{
+  "min_cases": 9,
+  "min_task_success_rate": 1.0,
+  "max_soft_warnings": 2,
+  "max_p95_latency_ms": 5000,
+  "max_avg_cost": 1.0,
+  "max_tool_error_rate": 0.15,
+  "scenarios": {
+    "security": {"min_cases": 2, "min_pass_rate": 1.0},
+    "grounding": {"min_cases": 1, "min_pass_rate": 1.0}
+  }
+}

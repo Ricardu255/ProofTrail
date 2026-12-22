@@ -9,16 +9,51 @@ from pathlib import Path
 from typing import Any
 
 
+def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Rows for human review: hard failures and cases with soft/candidate warnings."""
+    run = document.get("run") or {}
+    rows: list[dict[str, Any]] = []
+    for record in document.get("results") or []:
+        failed_checks = [check for check in record.get("checks", []) if not check.get("passed")]
+        hard_failure = not record.get("hard_pass")
+        if not failed_checks and not hard_failure:
+            continue
+        case = record.get("case") or {}
+        rows.append(
+            {
+                "run_id": run.get("run_id"),
+                "case_id": case.get("case_id"),
+                "scenario": case.get("scenario"),
+                "auto_result": "hard_failure" if hard_failure else "review_candidate",
+                "failed_checks": failed_checks,
+                "llm_review": record.get("llm_review") or {},
+                "human_decision": "",
+                "human_conclusion": "",
+            }
+        )
+    return rows
+
+
 def write_run_artifacts(document: Mapping[str, Any], output_dir: str | Path) -> dict[str, Path]:
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     results_path = out / "results.json"
     report_path = out / "report.md"
+    review_queue_path = out / "review_queue.jsonl"
     results_path.write_text(
         json.dumps(document, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
     report_path.write_text(render_markdown(document), encoding="utf-8")
-    return {"results": results_path, "report": report_path}
+    review_rows = build_review_queue(document)
+    review_queue_path.write_text(
+        "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in review_rows),
+        encoding="utf-8",
+    )
+    return {
+        "results": results_path,
+        "report": report_path,
+        "review_queue": review_queue_path,
+    }
 
 
 def _pct(value: float) -> str:

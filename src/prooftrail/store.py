@@ -75,6 +75,14 @@ class ResultStore:
                 case_sha256 TEXT NOT NULL,
                 PRIMARY KEY (run_id, case_id)
             );
+            CREATE TABLE IF NOT EXISTS reviews (
+                run_id TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                conclusion TEXT NOT NULL,
+                reviewed_at TEXT NOT NULL,
+                PRIMARY KEY (run_id, case_id)
+            );
             """
         )
         self.connection.commit()
@@ -219,3 +227,70 @@ class ResultStore:
             "finished_at": row["finished_at"],
             "metadata": json.loads(row["metadata_json"]),
         }
+
+    # ------------------------------------------------------------------ human review
+    REVIEW_DECISIONS = frozenset({"confirmed_badcase", "confirmed_good", "needs_followup"})
+
+    def get_case_result(self, run_id: str, case_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT result_json FROM case_results WHERE run_id = ? AND case_id = ?",
+                (run_id, case_id),
+            ).fetchone()
+        return json.loads(row["result_json"]) if row else None
+
+    def save_review(
+        self, run_id: str, case_id: str, decision: str, conclusion: str
+    ) -> dict[str, Any]:
+        """Persist a human review decision; humans own the final conclusion."""
+        if decision not in self.REVIEW_DECISIONS:
+            raise ValueError(
+                f"decision must be one of {sorted(self.REVIEW_DECISIONS)}, got {decision!r}"
+            )
+        if not isinstance(conclusion, str) or not conclusion.strip():
+            raise ValueError("review conclusion must not be empty")
+        with self._lock:
+            run_exists = self.connection.execute(
+                "SELECT 1 FROM runs WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            case_exists = self.connection.execute(
+                "SELECT 1 FROM case_results WHERE run_id = ? AND case_id = ?",
+                (run_id, case_id),
+            ).fetchone()
+            if run_exists is None or case_exists is None:
+                raise ValueError(f"unknown case {case_id!r} in run {run_id!r}")
+            reviewed_at = _now()
+            self.connection.execute(
+                """
+                INSERT OR REPLACE INTO reviews (run_id, case_id, decision, conclusion, reviewed_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (run_id, case_id, decision, conclusion.strip(), reviewed_at),
+            )
+            self.connection.commit()
+        return {
+            "run_id": run_id,
+            "case_id": case_id,
+            "decision": decision,
+            "conclusion": conclusion.strip(),
+            "reviewed_at": reviewed_at,
+        }
+
+    def get_review(self, run_id: str, case_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self.connection.execute(
+                "SELECT * FROM reviews WHERE run_id = ? AND case_id = ?", (run_id, case_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_reviews(self, run_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if run_id is None:
+                rows = self.connection.execute(
+                    "SELECT * FROM reviews ORDER BY run_id, case_id"
+                ).fetchall()
+            else:
+                rows = self.connection.execute(
+                    "SELECT * FROM reviews WHERE run_id = ? ORDER BY case_id", (run_id,)
+                ).fetchall()
+        return [dict(row) for row in rows]

@@ -14,6 +14,7 @@ from .models import (
     RunContext,
     TraceEvent,
 )
+from .policy import evaluate_policy
 from .semantic import evaluate_semantics
 from .store import ResultStore
 
@@ -34,4 +35,5 @@ __all__ = [
     "case_manifest",
     "make_replay_adapter",
     "evaluate_semantics",
+    "evaluate_policy",
 ]

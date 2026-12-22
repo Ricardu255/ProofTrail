@@ -1,6 +1,6 @@
 import pytest
 
-from prooftrail.behavior import behavior_checks, tool_behavior_checks
+from prooftrail.behavior import behavior_checks, feedback_checks, tool_behavior_checks
 from prooftrail.models import EvalCase, NormalizedTrace, TraceEvent
 
 
@@ -121,6 +121,19 @@ def test_tool_behavior_accepts_openai_style_tool_events():
     )
     checks = tool_behavior_checks(case, trace)
     assert all(check.passed for check in checks)
+
+
+def test_feedback_signals_only_produce_candidate_checks():
+    trace = NormalizedTrace(
+        trace_id="t",
+        final_output="ok",
+        feedback={"explicit_negative": True, "rephrased": True, "repeated_question": False},
+    )
+    checks = feedback_checks(trace)
+    assert {check.name for check in checks} == {"explicit_negative", "rephrased"}
+    assert all(check.layer == "feedback" and check.level == "candidate" for check in checks)
+    assert all(not check.passed and check.dimension == "reliability" for check in checks)
+    assert feedback_checks(NormalizedTrace(trace_id="t", final_output="ok")) == []
 
 
 def test_tool_behavior_rejects_unknown_keys_and_bad_types():

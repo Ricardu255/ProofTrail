@@ -243,6 +243,31 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
     return checks
 
 
+_FEEDBACK_SIGNALS = {
+    "explicit_negative": "user explicitly rejected the result",
+    "repeated_question": "user repeated a semantically similar question",
+    "rephrased": "user immediately rephrased the request",
+}
+
+
+def feedback_checks(trace: NormalizedTrace) -> list[CheckResult]:
+    """Implicit feedback only produces candidate rows for human review."""
+    return [
+        CheckResult(
+            layer="feedback",
+            level="candidate",
+            name=name,
+            passed=False,
+            actual=True,
+            expected=False,
+            message=message,
+            dimension="reliability",
+        )
+        for name, message in _FEEDBACK_SIGNALS.items()
+        if trace.feedback.get(name) is True
+    ]
+
+
 def _tool_names(raw: Mapping[str, Any], key: str, case: EvalCase) -> list[str] | None:
     if key not in raw:
         return None

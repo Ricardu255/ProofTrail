@@ -62,6 +62,34 @@ def test_resume_rejects_legacy_run_without_manifest(store):
         store.start_run("legacy", "adapter", "suite", "online", {"case_count": 1}, resume=True, case_manifest={"a": "h1"})
 
 
+def test_review_workflow(store):
+    store.start_run("r1", "adapter", "suite", "online", {"case_count": 2}, case_manifest={"c1": "h1", "c2": "h2"})
+    store.save_cases("r1", [_record("c1", passed=False), _record("c2", passed=True)])
+    assert store.get_case_result("r1", "c1")["hard_pass"] is False
+    assert store.get_case_result("r1", "missing") is None
+
+    saved = store.save_review("r1", "c1", "confirmed_badcase", "  wrong answer  ")
+    assert saved["decision"] == "confirmed_badcase"
+    assert saved["conclusion"] == "wrong answer"
+    assert saved["reviewed_at"]
+    assert store.get_review("r1", "c1")["conclusion"] == "wrong answer"
+    assert store.get_review("r1", "c2") is None
+
+    updated = store.save_review("r1", "c1", "needs_followup", "need more logs")
+    assert updated["decision"] == "needs_followup"
+    assert len(store.list_reviews("r1")) == 1
+    assert len(store.list_reviews()) == 1
+
+    with pytest.raises(ValueError, match="decision"):
+        store.save_review("r1", "c1", "maybe", "x")
+    with pytest.raises(ValueError, match="conclusion"):
+        store.save_review("r1", "c1", "confirmed_good", "  ")
+    with pytest.raises(ValueError, match="unknown case"):
+        store.save_review("r1", "nope", "confirmed_good", "ok")
+    with pytest.raises(ValueError, match="unknown case"):
+        store.save_review("missing-run", "c1", "confirmed_good", "ok")
+
+
 def test_wal_mode_enabled(store):
     mode = store.connection.execute("PRAGMA journal_mode").fetchone()[0]
     assert mode.lower() == "wal"
