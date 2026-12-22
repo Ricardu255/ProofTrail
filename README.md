@@ -19,7 +19,8 @@
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
-- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。连续运行两次后，页面会自动与上一次运行对比，给出「变好 / 变差 / 好坏参半 / 持平」以及变好/变差的具体原因（修复或新增了哪些检查、哪个维度/指标变化）。
+- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。连续运行两次后，页面会自动与上一次运行对比，给出「变好 / 变差 / 好坏参半 / 持平」、配对统计置信度、稳定性/flaky 变化、变好/变差原因和用例输出/工具差异。
+- **版本对比证据链**：`compare` 输出 verdict、配对差值 95% CI（bootstrap）和精确 McNemar p 值、数据集摘要校验、维度/指标/检查项原因、逐用例输出与工具调用 diff、多 trial 稳定性对比（pass@k / pass@all@k / flaky 用例）；`--require-same-dataset` 可强制执行同数据集门禁。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
 ## 界面预览
@@ -34,9 +35,13 @@
 
 ![ProofTrail 本地 Web 评测台](docs/demo-ui.png)
 
-选择「工具调用」示例运行后，页面会直接列出每次工具调用的名称、输入、输出、状态与耗时，并可展开查看执行步骤：
+默认示例运行后，页面会列出每次工具调用的名称、输入、输出、状态与耗时、工具断言（含参数匹配）、检查项明细与执行步骤：
 
 ![ProofTrail 工具调用结果](docs/demo-ui-result.png)
+
+连续运行两次后自动与上一版本对比：展示配对差值置信区间与显著性、变好/变差原因、数据集校验、稳定性/flaky 变化，以及逐用例输出和工具调用 diff：
+
+![ProofTrail 版本对比](docs/demo-ui-compare.png)
 
 ## 架构
 
@@ -118,6 +123,8 @@ prooftrail serve
 prooftrail compare \
   --baseline .prooftrail/runs/<base_run>/results.json \
   --candidate .prooftrail/runs/<cand_run>/results.json
+# 只允许同一数据集对比（否则退出码 2）
+prooftrail compare --baseline <base>/results.json --candidate <cand>/results.json --require-same-dataset
 
 # 策略门禁：阈值 + 分场景 + 可选基线回归限制
 prooftrail gate \
@@ -292,9 +299,10 @@ def read_trace(handle, case):
 | --- | --- | --- |
 | 任务效果 | `task_success_rate` + Wilson 95% CI | 全部 hard 检查通过且所有 trial 通过的用例占比 |
 | 多次采样 | 至少一次通过（`pass@k`）/ 全部通过（`pass_all_at_k`） | 基于每个 case 的 `metadata.trials` 采用无偏估计；`pass@1` 即平均单次成功率 |
-| 工具调用 | `tools.total_calls`、`avg_calls_per_case`、`error_rate`、`sequence_match` | 工具次数/错误率；声明 `expected_tool_calls` 的序列精确匹配率 |
-| 行为合规 | 维度 `tool_use` / `efficiency` / `reliability` / `grounding` 等 | 必调/禁调/顺序/最大次数/无错误、步骤/重试/延迟预算、模块错误、关键内容 |
-| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 || 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 汇总所有 trial 的实际 token 用量；通过 `--pricing pricing.json` 配置每百万 token 单价 |
+| 工具调用 | `tools.total_calls`、`avg_calls_per_case`、`error_rate`、`sequence_match`、`tool_call_f1` | 工具次数/错误率；声明 `expected_tool_calls` 的序列精确匹配率和多重集 precision/recall/F1 |
+| 行为合规 | 维度 `tool_use` / `efficiency` / `reliability` / `grounding` 等 | 必调/禁调/顺序/最大次数/无错误/工具参数匹配、步骤/重试/延迟预算、模块错误、关键内容 |
+| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 |
+| 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 汇总所有 trial 的实际 token 用量；通过 `--pricing pricing.json` 配置每百万 token 单价 |
 | 一致性 | `trial_agreement_rate`、`output_consistency` | 多 trial 成功率是否一致、最终输出/工具序列是否一致 |
 | LLM-as-judge（建议） | `answer_relevance`、`reference_correctness`、`groundedness` | opt-in（`metadata.semantic_evaluators` + `--use-llm`），支持多采样多数投票，写入 `llm_review`，**不影响门禁** |
 | 分场景 | `scenarios.*` | 每个 scenario 的样本数、通过率、CI、P95 延迟、平均 token |
@@ -375,6 +383,7 @@ prooftrail run \
 | `max_tool_calls` | 工具调用总次数上限 |
 | `no_tool_errors` | 所有工具调用必须成功（不能有 error / 非 ok 状态） |
 | `expected_tool_calls` | 实际工具调用序列必须与期望完全一致 |
+| `tool_args` | 工具参数子集匹配，如 `[{"tool":"read_file","args":{"path":"reports/2025_q4.md"}}]`；从 `fields.tool_input`（JSON 字符串或 dict）解析参数 |
 
 ```json
 {
@@ -388,15 +397,18 @@ prooftrail run \
       "tool_order": ["search_knowledge_base"],
       "max_tool_calls": 3,
       "no_tool_errors": true,
-      "expected_tool_calls": ["search_knowledge_base"]
+      "expected_tool_calls": ["search_knowledge_base"],
+      "tool_args": [
+        {"tool": "search_knowledge_base", "args": {"query": "Q4 营收"}}
+      ]
     }
   }
 }
 ```
 
 - 失败会记为 `hard` 检查未通过，并在报告中归因到 `tool_use` 维度。
-- 指标层同时统计调用总数、平均调用次数、工具错误率、`sequence_match`（序列精确匹配率）。
-- 想检查工具参数，可在适配器 `hard_gates` 添加 `Rule(actual="events.0.fields.tool_input", operator="contains", value="...")` 等点路径规则。
+- 指标层同时统计调用总数、平均调用次数、工具错误率、`sequence_match`（序列精确匹配率）与 `tool_call_f1`（多重集 precision/recall/F1）。
+- `tool_args` 支持嵌套对象子集匹配；参数名顺序无关。Web 任务卡片也提供「参数匹配」JSON 输入。
 
 ## Case 格式
 
@@ -438,7 +450,7 @@ prooftrail run \
 | --- | --- | --- |
 | `prooftrail run` | 运行单个测试集或内联任务 | `--adapter ...` 或 `--agent file.py:function`；`--cases FILE` 或重复 `--task TEXT [--expect WORD]`；`[--open] [--suite] [--run-id --resume --run-identity] [--policy]` |
 | `prooftrail release` | 顺序门禁 regression → smoke → full | `--regression --smoke [--full] --release-id` |
-| `prooftrail compare` | 对比两个 `results.json` | `--baseline --candidate [--output]` |
+| `prooftrail compare` | 对比两个 `results.json` | `--baseline --candidate [--output] [--require-same-dataset]` |
 | `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |
 | `prooftrail review` | 记录人工复核结论 | `--run-id --case-id --decision --conclusion [--db]` |
 | `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |

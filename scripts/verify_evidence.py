@@ -36,6 +36,7 @@ from prooftrail import (  # noqa: E402
     load_cases,
 )
 from prooftrail._version import __version__  # noqa: E402
+from prooftrail.metrics import compare_documents  # noqa: E402
 from prooftrail.report import build_review_queue  # noqa: E402
 
 
@@ -345,6 +346,49 @@ def check_example_release_pipeline() -> tuple[bool, dict[str, Any]]:
     }
 
 
+def check_version_compare() -> tuple[bool, dict[str, Any]]:
+    def make_adapter(name: str, answer: str) -> ProjectAdapter:
+        def call_agent(case: EvalCase, context: Any) -> dict[str, Any]:
+            return {"trace_id": f"{name}-{case.case_id}-{context.attempt}", "output": answer}
+
+        def read_trace(handle: dict[str, Any], case: EvalCase) -> NormalizedTrace:
+            return NormalizedTrace(trace_id=handle["trace_id"], final_output=handle["output"])
+
+        gate = Rule(name="kw", actual="final_output", operator="contains", value="expected")
+        return ProjectAdapter(name=name, call_agent=call_agent, read_trace=read_trace, hard_gates=(gate,))
+
+    cases = [EvalCase.from_dict({"id": f"case-{i}", "input": f"q{i}"}) for i in range(6)]
+    with tempfile.TemporaryDirectory() as tmp:
+        with ResultStore(Path(tmp) / "eval.db") as store:
+            baseline = EvaluationEngine(make_adapter("v1", "wrong"), store).run_suite(
+                cases, suite="compare", run_id="compare-v1"
+            )
+            candidate = EvaluationEngine(make_adapter("v2", "expected"), store).run_suite(
+                cases, suite="compare", run_id="compare-v2"
+            )
+    comparison = compare_documents(baseline, candidate)
+    stats = comparison["statistics"]
+    passed = (
+        comparison["verdict"] == "improved"
+        and comparison["dataset"]["match"] is True
+        and stats["paired_cases"] == 6
+        and stats["delta"] == 1.0
+        and stats["significant"] is True
+        and len(comparison["case_diffs"]) == 6
+        and all(diff["output_changed"] for diff in comparison["case_diffs"])
+    )
+    return passed, {
+        "verdict": comparison["verdict"],
+        "dataset_match": comparison["dataset"]["match"],
+        "paired_cases": stats["paired_cases"],
+        "delta": stats["delta"],
+        "ci95": stats["ci95"],
+        "p_value": stats["p_value"],
+        "significant": stats["significant"],
+        "case_diffs": len(comparison["case_diffs"]),
+    }
+
+
 def check_pytest() -> tuple[bool, dict[str, Any]]:
     with tempfile.TemporaryDirectory() as basetemp:
         proc = subprocess.run(
@@ -374,6 +418,7 @@ def main() -> int:
         ("policy_gate", check_policy_gate),
         ("feedback_and_review_loop", check_feedback_and_review_loop),
         ("example_release_pipeline", check_example_release_pipeline),
+        ("version_compare", check_version_compare),
         ("pytest", check_pytest),
     ]
     results = []

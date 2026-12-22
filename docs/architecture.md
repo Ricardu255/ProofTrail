@@ -68,7 +68,7 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 | --- | --- | --- | --- |
 | `structure` | hard | `trace_id` 非空、`final_output` 非空、适配器 `hard_gates` | 内置 + `Rule` |
 | `structure` | soft | 适配器 `soft_quality` | `Rule` |
-| `behavior` | hard | `max_steps`、`max_retries`、`max_latency_ms`、工具预设 | `metadata.system_constraints` / `metadata.tool_behavior` |
+| `behavior` | hard | `max_steps`、`max_retries`、`max_latency_ms`、工具预设（含 `tool_args` 参数子集匹配） | `metadata.system_constraints` / `metadata.tool_behavior` |
 | `behavior` | candidate | 连续重复事件、模块错误 | 自动推导 |
 | `consistency` | candidate | 多 trial 输出/工具序列一致性 | 自动推导 |
 | `feedback` | candidate | 隐式负反馈（explicit_negative / repeated_question / rephrased） | `trace.feedback` |
@@ -83,13 +83,22 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 - 任务级：`task_success_rate` + Wilson 95% 区间；
 - 多次采样：对每个 k 计算「至少一次通过」（`pass_at_k`）与「全部通过」（`pass_all_at_k`）；
 - 检查聚合：按维度 / 层 / 检查名聚合通过率、CI、平均分；
-- 工具：调用次数、错误率、序列精确匹配率（需要 `metadata.tool_behavior.expected_tool_calls`）；
+- 工具：调用次数、错误率、序列精确匹配率、`tool_call_f1`（需要 `metadata.tool_behavior.expected_tool_calls`）；
 - 性能与成本：agent 事件延迟与 wall-clock 延迟 P50/P95、token 汇总、按单价估算成本；
 - 一致性：trial 结果一致率、output/tool 一致性检查通过率；
 - 语义建议指标：按 criterion 聚合 PASS 率与平均分（跳过 SKIPPED）；
 - 场景：按 scenario 聚合样本数、通过率、CI、P95 延迟、平均 token。
 
-## 6.5 策略门禁与人工复核
+## 6.5 版本对比证据（compare）
+
+`metrics.compare_documents(baseline, candidate)` 除 verdict、指标/维度 delta 与原因列表外，还产出：
+
+- `dataset`：双方 run 元数据中的 `dataset_digest`（由规范化 case manifest 计算）；不一致或缺字段时给出 warnings；`compare` / `gate --require-same-dataset` 在未确认为同一数据集时返回 2。
+- `statistics`：共同用例上的配对差值（hard_pass 0/1）、`paired_bootstrap_ci` 95% CI（固定 seed、2000 次重采样）、精确 McNemar p 值与 `significant`（p<0.05）。
+- `case_diffs`：每个修复/退化/输出或工具变化的用例，记录 baseline/candidate 输出、unified diff、工具调用序列（名称/输入/输出/成功/耗时）、修复/新增失败检查。
+- `reliability`：最大 trial 次数变化、trial 一致率变化、pass@k/pass_all_at_k 对比、flaky 用例（同一 case 多 trial 通过结果不一致）及新增/已稳定列表。
+
+## 6.6 策略门禁与人工复核
 
 `policy.evaluate_policy(document, policy, baseline)` 只消费 `results.json` 结构：
 

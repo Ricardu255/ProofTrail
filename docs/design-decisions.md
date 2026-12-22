@@ -77,3 +77,9 @@
 **决策**：评测只产出事实（`results.json` / `summary`）；是否满足发布要求由 `policy.py` 独立计算，支持整体阈值、分场景要求与基线回归限制。`reviews` 表单独保存人工最终结论与理由，自动报告里的 `human_decision` 始终保持为空，由 `review` 命令和 `export` 流程写入、导出。
 
 **原因**：阈值会随业务/场景调整，不应该重跑 Agent；场景级门禁可以防止小样本被整体平均值掩盖（例如安全场景只有 2 条，但必须 100% 通过）。人工结论与自动判定分开存储，便于后续统计误报/漏报和生成 regression 候选，同时避免“模型或脚本自动替人下结论”。
+
+## ADR-12 版本对比必须带数据集身份、配对统计与差异证据
+
+**决策**：每次 run 记录 `dataset_digest`（规范化 case manifest 的 SHA-256）；`compare_documents` 输出数据集匹配状态、配对差值置信区间（bootstrap）与精确 McNemar p 值、逐用例输出/工具调用 diff、以及多 trial 稳定性与 flaky 变化。`--require-same-dataset` 可在门禁中强制要求同一数据集。
+
+**原因**：不同测试集或小样本噪声下，“变好/变差”很容易是假信号；同时只报一个总分无法说明原因。固定数据集 + 配对统计判断差异是否可信，case/check/dimension/metric 归因与输出/trace diff 说明变在哪里；这些仍是证据而非自动因果结论，根因诊断保持 advisory/人工复核。
