@@ -7,6 +7,7 @@ Default backend remains a local SQLite database in WAL mode; pass a SQLAlchemy U
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -92,7 +93,12 @@ class ResultStore:
 
     def __init__(self, path: str | Path | None = None, *, url: str | None = None):
         self._lock = Lock()
-        if url is None:
+        env_url = os.environ.get("PROOFTRAIL_DATABASE_URL")
+        if url is None and env_url:
+            url = env_url
+            self.path = Path(path) if path is not None else Path(".prooftrail/evaluation.db")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        elif url is None:
             raw = str(path) if path is not None else ".prooftrail/evaluation.db"
             if "://" in raw:
                 url = raw

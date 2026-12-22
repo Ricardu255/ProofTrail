@@ -142,3 +142,23 @@ def test_exclusive_file_lock_contention(tmp_path):
                 pass
     with exclusive_file_lock(path, timeout=0.1):
         pass
+
+
+def test_sqlalchemy_url_and_env_database_url(tmp_path, monkeypatch):
+    db_path = tmp_path / "url.db"
+    url = f"sqlite:///{db_path.resolve().as_posix()}"
+    monkeypatch.setenv("PROOFTRAIL_DATABASE_URL", url)
+    store = ResultStore()
+    try:
+        assert store.url == url
+        store.start_run("u1", "adapter", "suite", "online", {"case_count": 1})
+        store.save_cases("u1", [_record("c1")])
+        store.finish_run("u1", "passed")
+        assert store.get_run("u1")["status"] == "passed"
+    finally:
+        store.close()
+    explicit = ResultStore(url=url)
+    try:
+        assert explicit.get_run("u1")["status"] == "passed"
+    finally:
+        explicit.close()
