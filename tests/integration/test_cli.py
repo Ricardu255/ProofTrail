@@ -422,6 +422,64 @@ def test_cli_review_and_export(tmp_path):
     assert "助手" in few_shot_rows[0]["preferred_output"]
 
 
+def test_cli_runs_list_and_report(tmp_path, capsys):
+    db = tmp_path / "eval.db"
+    assert main(_run_args(tmp_path, "hist-run")) == 0
+    capsys.readouterr()
+
+    assert main(["runs", "list", "--db", str(db)]) == 0
+    listed = capsys.readouterr().out
+    assert "hist-run" in listed
+    assert "passed" in listed
+
+    assert main(["runs", "list", "--db", str(db), "--json"]) == 0
+    runs = json.loads(capsys.readouterr().out)
+    assert len(runs) == 1
+    assert runs[0]["run_id"] == "hist-run"
+    assert runs[0]["case_count"] == 9
+    assert runs[0]["hard_failures"] == 0
+
+    rerender_dir = tmp_path / "rerender"
+    assert (
+        main(
+            [
+                "report",
+                "--db",
+                str(db),
+                "--run-id",
+                "hist-run",
+                "--output",
+                str(rerender_dir),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    out_dir = rerender_dir / "hist-run"
+    assert (out_dir / "results.json").exists()
+    assert (out_dir / "report.md").exists()
+    assert (out_dir / "report.html").exists()
+    assert (out_dir / "review_queue.jsonl").exists()
+    document = json.loads((out_dir / "results.json").read_text(encoding="utf-8"))
+    assert document["status"] == "passed"
+    assert document["summary"]["task_success_rate"] == 1.0
+    assert document["run"]["framework_version"] == "0.1.0"
+    assert (
+        main(
+            [
+                "report",
+                "--db",
+                str(db),
+                "--run-id",
+                "missing",
+                "--output",
+                str(rerender_dir),
+            ]
+        )
+        == 2
+    )
+
+
 def test_cli_review_stats(tmp_path, capsys):
     db = tmp_path / "eval.db"
     assert main(_run_args(tmp_path, "stats-run")) == 0

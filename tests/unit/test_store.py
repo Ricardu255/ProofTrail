@@ -95,6 +95,36 @@ def test_wal_mode_enabled(store):
     assert mode.lower() == "wal"
 
 
+def test_list_runs_and_load_document(store):
+    store.start_run(
+        "r1",
+        "adapter",
+        "suite",
+        "online",
+        {"case_count": 2, "workers": 2, "framework_version": "0.1.0"},
+        case_manifest={"a": "h1", "b": "h2"},
+    )
+    store.save_cases("r1", [_record("a", True), _record("b", False)])
+    store.finish_run("r1", "failed")
+    runs = store.list_runs()
+    assert len(runs) == 1
+    assert runs[0]["run_id"] == "r1"
+    assert runs[0]["case_count"] == 2
+    assert runs[0]["hard_failures"] == 1
+    assert runs[0]["status"] == "failed"
+    assert runs[0]["metadata"]["workers"] == 2
+
+    with pytest.raises(ValueError, match="unknown run"):
+        store.load_document("missing")
+    document = store.load_document("r1")
+    assert document["run"]["run_id"] == "r1"
+    assert document["run"]["workers"] == 2
+    assert document["run"]["hard_failures"] == 1
+    assert document["status"] == "failed"
+    assert document["summary"]["cases"] == 2
+    assert document["summary"]["task_success_rate"] == 0.5
+
+
 def test_lock_run_rejects_unsafe_run_id(store):
     for bad in ["", "../x", "a/b", ".."]:
         with pytest.raises(ValueError):

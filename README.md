@@ -321,6 +321,8 @@ prooftrail run \
 | `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |
 | `prooftrail validate` | 运行前校验测试集与 metadata 配置 | `--cases [--suite]` |
 | `prooftrail review-stats` | 人工复核与自动结论的一致率/混淆统计 | `--run-id [--output .json] [--db]` |
+| `prooftrail runs list` | 列出数据库中已保存的运行 | `[--json] [--db]` |
+| `prooftrail report` | 从数据库重新渲染指定 run 的全部报告文件 | `--run-id [--output] [--pricing] [--db]` |
 | 公共参数 | 执行与输出 | `--db --output --workers --retries --timeout --source --use-llm --semantic-samples --pricing` |
 
 退出码：`0` 通过；`1` 运行失败 / 策略未通过 / 检测到退化；`2` 参数或策略配置错误。

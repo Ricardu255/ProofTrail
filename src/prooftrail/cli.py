@@ -93,6 +93,18 @@ def _build_parser() -> argparse.ArgumentParser:
     review_stats.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
     review_stats.add_argument("--run-id", required=True)
     review_stats.add_argument("--output", type=Path, help="optional JSON output path")
+
+    runs = commands.add_parser("runs", help="inspect stored runs")
+    runs_sub = runs.add_subparsers(dest="runs_command", required=True)
+    runs_list = runs_sub.add_parser("list", help="list runs stored in the database")
+    runs_list.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    runs_list.add_argument("--json", action="store_true", dest="as_json")
+
+    report = commands.add_parser("report", help="re-render artifacts for a stored run")
+    report.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    report.add_argument("--run-id", required=True)
+    report.add_argument("--output", type=Path, default=Path(".prooftrail/runs"))
+    report.add_argument("--pricing", type=Path)
     return parser
 
 
@@ -336,6 +348,42 @@ def _cmd_review_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_runs_list(args: argparse.Namespace) -> int:
+    store = ResultStore(args.db)
+    try:
+        runs = store.list_runs()
+    finally:
+        store.close()
+    if args.as_json:
+        print(json.dumps(runs, ensure_ascii=False, indent=2))
+        return 0
+    if not runs:
+        print("no runs stored")
+        return 0
+    print(f"{'run_id':<30} {'status':<8} {'suite':<12} {'cases':>5} {'fail':>5}  started_at")
+    for run in runs:
+        print(
+            f"{run['run_id']:<30} {run['status']:<8} {run['suite']:<12} "
+            f"{run['case_count']:>5} {run['hard_failures']:>5}  {run['started_at']}"
+        )
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    store = ResultStore(args.db)
+    try:
+        try:
+            document = store.load_document(args.run_id, _load_pricing(args.pricing))
+        except ValueError as error:
+            print(f"report error: {error}", file=sys.stderr)
+            return 2
+    finally:
+        store.close()
+    artifacts = write_run_artifacts(document, args.output / args.run_id)
+    _print_run_brief(document, artifacts)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -355,6 +403,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_validate(args)
     if args.command == "review-stats":
         return _cmd_review_stats(args)
+    if args.command == "runs":
+        if args.runs_command == "list":
+            return _cmd_runs_list(args)
+        return 2
+    if args.command == "report":
+        return _cmd_report(args)
     parser.print_help()
     return 2
 

@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Any
 
 from .locking import exclusive_file_lock
+from .metrics import summarize_records
 
 
 def _now() -> str:
@@ -227,6 +228,80 @@ class ResultStore:
             "finished_at": row["finished_at"],
             "metadata": json.loads(row["metadata_json"]),
         }
+
+    def list_runs(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self.connection.execute(
+                """
+                SELECT r.*,
+                       (SELECT COUNT(*) FROM case_results c WHERE c.run_id = r.run_id) AS case_count,
+                       (SELECT COUNT(*) FROM case_results c
+                        WHERE c.run_id = r.run_id AND c.hard_pass = 0) AS hard_failures
+                FROM runs r
+                ORDER BY r.started_at DESC, r.rowid DESC
+                """
+            ).fetchall()
+        return [
+            {
+                "run_id": row["run_id"],
+                "adapter": row["adapter"],
+                "suite": row["suite"],
+                "source": row["source"],
+                "status": row["status"],
+                "started_at": row["started_at"],
+                "finished_at": row["finished_at"],
+                "case_count": row["case_count"],
+                "hard_failures": row["hard_failures"],
+                "metadata": json.loads(row["metadata_json"]),
+            }
+            for row in rows
+        ]
+
+    def load_document(
+        self, run_id: str, pricing: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Rebuild the same results document shape from stored records (no re-run)."""
+        run = self.get_run(run_id)
+        if run is None:
+            raise ValueError(f"unknown run: {run_id}")
+        records = self.list_results(run_id)
+        metadata = run.get("metadata") or {}
+        hard_failures = sum(1 for record in records if not record.get("hard_pass"))
+        soft_warnings = sum(int(record.get("soft_warning_count", 0)) for record in records)
+        run_info = {
+            "run_id": run_id,
+            "adapter": run["adapter"],
+            "suite": run["suite"],
+            "source": run["source"],
+            "status": run["status"],
+            "case_count": len(records),
+            "hard_failures": hard_failures,
+            "soft_warnings": soft_warnings,
+            "workers": metadata.get("workers"),
+            "retries": metadata.get("retries"),
+            "timeout_seconds": metadata.get("timeout_seconds"),
+            "run_identity": metadata.get("run_identity"),
+            "framework_version": metadata.get("framework_version"),
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+        }
+        document: dict[str, Any] = {
+            "run": run_info,
+            "summary": summarize_records(records, pricing),
+            "results": records,
+        }
+        document.update(
+            {
+                "run_id": run_id,
+                "suite": run["suite"],
+                "source": run["source"],
+                "status": run["status"],
+                "case_count": len(records),
+                "hard_failures": hard_failures,
+                "soft_warnings": soft_warnings,
+            }
+        )
+        return document
 
     # ------------------------------------------------------------------ human review
     REVIEW_DECISIONS = frozenset({"confirmed_badcase", "confirmed_good", "needs_followup"})
