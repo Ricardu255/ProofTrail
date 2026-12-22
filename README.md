@@ -182,6 +182,24 @@ ADAPTER = ProjectAdapter(
 - `prooftrail.adapters.openai.OpenAIToolAgent` / `build_openai_adapter`：完整 function-calling 工具循环（模型 → 工具 → 回填 → 模型），逐步记录 LLM 事件、token 与耗时，可接任意 OpenAI-compatible 服务。
 - `prooftrail.adapters.mock.make_replay_adapter`：从 `case.metadata.trace` / `final_answer` 回放预录轨迹，用于离线回归 judge 逻辑，不花钱、结果确定。
 
+### 接入 OpenAI Agents SDK Trace
+
+`prooftrail.openai_trace` 把 OpenAI Agents SDK 导出的 span 聚合成 `NormalizedTrace`（纯标准库实现，不要求安装 SDK）：
+
+```python
+from prooftrail import load_openai_traces
+
+traces = load_openai_traces("spans.jsonl", target_id="my-agent", target_version="v1")
+
+def read_trace(handle, case):
+    return traces[case.metadata["trace_id"]]
+```
+
+- 输入 JSONL 每行一个 span（来自 `span.export()` 或自定义 Tracing Processor），需要 `trace_id`，可包含 `span_data`（`type` / `name` / `output` / `usage`）、`attributes`、`started_at` / `ended_at` 或 `duration_ms`、`status` / `error`、`feedback`。
+- span 类型映射：`agent → OpenAIAgent`、`generation`/`response → OpenAILLM`、`function`/`mcp_tools → OpenAITool`（自动识别为工具调用）、`handoff`、`guardrail`；`generation`/`response` 的 token 写入 `TraceEvent.tokens`，可直接进入现有指标。
+- 最终输出优先取 `agent > generation/response > 其他` span 的 output，并转换为文本；`feedback.*` 属性与 `feedback` 字段会进入 `NormalizedTrace.feedback`，触发反馈层候选复核。
+- 内存中的 span 列表可直接用 `normalize_openai_spans(spans)` 转换。
+
 ## 主流评测指标
 
 | 类别 | 指标 | 说明 |
