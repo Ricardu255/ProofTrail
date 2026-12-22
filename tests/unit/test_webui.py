@@ -52,21 +52,21 @@ def _post_json(url: str, payload: object) -> tuple[int, dict]:
         return error.code, json.loads(error.read().decode("utf-8"))
 
 
-def test_render_ui_has_form_and_presets():
+def test_render_ui_has_unified_form_and_tool_controls():
     html = render_ui()
     assert "Agent 评测" in html
     assert 'id="run-form"' in html
-    assert 'data-preset="simple"' in html
-    assert 'data-preset="tools"' in html
-    assert "简单问答" in html
-    assert "工具调用" in html
+    assert 'data-preset=' not in html
+    assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
     assert 'id="task-list"' in html
     assert 'id="tools-block"' in html
     assert 'id="tool-panel"' in html
     assert 'id="tool-required"' in html
+    assert 'id="tool-order"' in html
+    assert 'id="tool-sequence"' in html
     assert "必须调用" in html
     assert "禁止调用" in html
-    assert "search_knowledge_base" in html
+    assert "read_file, search_knowledge_base" in html
     assert "工具栏" not in html
     assert "三步完成" not in html
 
@@ -127,26 +127,28 @@ def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
     )
     assert status == 200
     assert data["status"] == "passed"
-    assert data["summary"]["tools"]["total_calls"] == 1
+    assert data["summary"]["tools"]["total_calls"] == 2
     assert data["summary"]["tools"]["error_rate"] == 0.0
     assert data["summary"]["tokens"]["total"] > 0
     first = data["cases"][0]
     assert first["case_id"] == "ui-001"
-    assert len(first["steps"]) == 3
+    assert len(first["steps"]) == 4
     calls = first["tool_calls"]
-    assert len(calls) == 1
-    assert calls[0]["name"] == "search_knowledge_base"
-    assert calls[0]["input"] == "2025 Q4 营收"
-    assert "200万" in calls[0]["output"]
-    assert calls[0]["ok"] is True
+    assert len(calls) == 2
+    assert [call["name"] for call in calls] == ["read_file", "search_knowledge_base"]
+    assert calls[0]["input"] == "reports/2025_q4.md"
+    assert "200万" in calls[1]["output"]
+    assert all(call["ok"] for call in calls)
     assert data["cases"][1]["tool_calls"] == []
 
 
 def test_ui_api_tool_behavior_passes_and_fails(ui_server):
     _server, base = ui_server
     tool_behavior = {
-        "required_tools": ["search_knowledge_base"],
+        "required_tools": ["read_file", "search_knowledge_base"],
         "forbidden_tools": ["delete_all"],
+        "tool_order": ["read_file", "search_knowledge_base"],
+        "expected_tool_calls": ["read_file", "search_knowledge_base"],
         "max_tool_calls": 3,
         "no_tool_errors": True,
     }
@@ -169,10 +171,15 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
     assert checks == {
         "required_tools": True,
         "forbidden_tools": True,
+        "tool_order": True,
         "max_tool_calls": True,
         "no_tool_errors": True,
+        "tool_sequence": True,
     }
-    assert data["cases"][0]["tool_calls"][0]["name"] == "search_knowledge_base"
+    assert [call["name"] for call in data["cases"][0]["tool_calls"]] == [
+        "read_file",
+        "search_knowledge_base",
+    ]
 
     status, failed = _post_json(
         base + "/api/run",

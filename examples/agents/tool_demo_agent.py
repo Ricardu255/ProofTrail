@@ -1,6 +1,6 @@
-"""Tool-calling demo agent for the local web UI preset.
+"""Tool-calling demo agent for the local web UI default example.
 
-Returns step dicts that the simple adapter converts into tool and LLM events.
+Calls two tools for a revenue question and shows steps/tokens/inputs/outputs.
 """
 
 
@@ -32,14 +32,22 @@ def search_then_answer(text: str) -> dict:
                 {
                     "type": "llm",
                     "name": "plan",
+                    "duration_ms": 85,
+                    "tokens": {"prompt_tokens": 70, "completion_tokens": 24},
+                    "reason": "先读 Q4 报表，再查知识库确认口径",
+                },
+                {
+                    "type": "tool",
+                    "name": "read_file",
+                    "input": "reports/2025_q4.md",
+                    "output": "2025 Q4 营收：200万（内部报表）",
                     "duration_ms": 90,
-                    "tokens": {"prompt_tokens": 80, "completion_tokens": 20},
-                    "reason": "先检索知识库，再给出带来源的回答",
+                    "ok": True,
                 },
                 {
                     "type": "tool",
                     "name": "search_knowledge_base",
-                    "input": "2025 Q4 营收",
+                    "input": "2025 Q4 营收 来源",
                     "output": "2025 年 Q4 营收 200万（来源：财务季报）",
                     "duration_ms": 120,
                     "ok": True,
@@ -48,8 +56,8 @@ def search_then_answer(text: str) -> dict:
                     "type": "llm",
                     "name": "answer",
                     "duration_ms": 110,
-                    "tokens": {"prompt_tokens": 100, "completion_tokens": 35},
-                    "reason": "整理检索结果并注明来源",
+                    "tokens": {"prompt_tokens": 110, "completion_tokens": 38},
+                    "reason": "汇总两份证据并注明来源",
                 },
             ],
         }

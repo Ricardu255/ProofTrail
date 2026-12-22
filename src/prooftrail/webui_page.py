@@ -28,10 +28,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-size:16px;line-height:1
 main{max-width:1080px;margin:0 auto;padding:28px 24px 64px}
 h1{margin:0 0 20px;font-size:30px;line-height:1.25;font-weight:750}
 .panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px 26px;margin-bottom:22px;box-shadow:var(--shadow)}
-.presets{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 20px}
-.preset{font:inherit;font-size:15.5px;font-weight:600;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:8px 16px;cursor:pointer;transition:background-color .18s ease,border-color .18s ease,color .18s ease}
-.preset:hover{background:var(--surface-soft)}
-.preset.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-strong)}
+.presets-none{display:none}
 .field{margin-bottom:18px}
 .field > label{display:block;font-size:15.5px;font-weight:650;margin-bottom:6px}
 .input,.select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:11px 14px;line-height:1.5;transition:border-color .18s ease,box-shadow .18s ease}
@@ -40,9 +37,10 @@ h1{margin:0 0 20px;font-size:30px;line-height:1.25;font-weight:750}
 .task-head{font-size:15px;color:var(--muted);margin-bottom:6px;padding:0 2px}
 .task-list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
 .task-row{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
-.tool-panel{margin:0 0 18px;border:1px solid var(--border);border-radius:12px;padding:14px 16px;background:var(--surface-soft)}
-.tool-panel .section-title{margin:0 0 10px}
-.tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end}
+.tool-panel{margin:0 0 18px;border:1px solid var(--border);border-radius:12px;padding:13px 16px;background:var(--surface-soft)}
+details.tool-panel summary{cursor:pointer;font-size:15.5px;font-weight:650}
+details.tool-panel .tool-grid{margin-top:14px}
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;align-items:end}
 .tool-grid .field{margin:0}
 .tool-grid .field label{display:block;font-size:15px;font-weight:600;margin-bottom:5px}
 .check-label{display:flex;align-items:center;gap:8px;font-size:15.5px;font-weight:600;padding-bottom:11px;cursor:pointer}
@@ -121,15 +119,10 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   <h1>Agent 评测</h1>
 
   <section class="panel">
-    <div class="presets" id="presets">
-      <button class="preset" type="button" data-preset="simple" aria-pressed="false">简单问答</button>
-      <button class="preset" type="button" data-preset="steps" aria-pressed="false">步骤与 Token</button>
-      <button class="preset" type="button" data-preset="tools" aria-pressed="false">工具调用</button>
-    </div>
     <form id="run-form">
       <div class="field">
         <label for="agent">Agent 入口</label>
-        <input id="agent" class="input" value="examples/agents/simple_agent.py:respond"
+        <input id="agent" class="input" value="examples/agents/tool_demo_agent.py:search_then_answer"
                placeholder="my_agent.py:respond" autocomplete="off">
       </div>
 
@@ -139,16 +132,24 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <button id="add-task" class="add-btn" type="button">+ 添加任务</button>
       </div>
 
-      <div id="tool-panel" class="tool-panel" hidden>
-        <div class="section-title">工具检查</div>
+      <details class="tool-panel" id="tool-panel" open>
+        <summary>工具检查（可选，多个工具用逗号分隔）</summary>
         <div class="tool-grid">
           <div class="field">
-            <label for="tool-required">必须调用（逗号分隔）</label>
-            <input id="tool-required" class="input" value="search_knowledge_base" placeholder="例如 search, calc">
+            <label for="tool-required">必须调用</label>
+            <input id="tool-required" class="input" value="read_file, search_knowledge_base" placeholder="search, calc">
           </div>
           <div class="field">
-            <label for="tool-forbidden">禁止调用（逗号分隔）</label>
-            <input id="tool-forbidden" class="input" value="delete_all" placeholder="例如 delete_all">
+            <label for="tool-forbidden">禁止调用</label>
+            <input id="tool-forbidden" class="input" value="delete_all" placeholder="delete_all">
+          </div>
+          <div class="field">
+            <label for="tool-order">调用顺序（子序列）</label>
+            <input id="tool-order" class="input" value="read_file, search_knowledge_base" placeholder="read_file, search">
+          </div>
+          <div class="field">
+            <label for="tool-sequence">精确调用序列</label>
+            <input id="tool-sequence" class="input" value="read_file, search_knowledge_base" placeholder="read_file, search">
           </div>
           <div class="field">
             <label for="tool-max">最多调用次数</label>
@@ -156,7 +157,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
           </div>
           <label class="check-label"><input id="tool-no-errors" type="checkbox" checked> 不允许工具报错</label>
         </div>
-      </div>
+      </details>
 
       <details class="advanced">
         <summary>高级选项</summary>
@@ -225,27 +226,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
 </main>
 <script>
 (function () {
-  var PRESETS = {
-    simple: {
-      agent: "examples/agents/simple_agent.py:respond",
-      toolMode: false,
-      tasks: [
-        {input: "介绍一下你自己", expect: "助手"},
-        {input: "帮我订一张机票", expect: "无法"}
-      ]
-    },
-    steps: {
-      agent: "examples/agents/simple_agent.py:respond_with_steps",
-      toolMode: false,
-      tasks: [{input: "介绍一下你自己", expect: "助手"}]
-    },
-    tools: {
-      agent: "examples/agents/tool_demo_agent.py:search_then_answer",
-      toolMode: true,
-      tasks: [{input: "2025 年 Q4 营收是多少？", expect: "200万"}]
-    }
-  };
-
   var form = document.getElementById("run-form");
   var agentInput = document.getElementById("agent");
   var taskList = document.getElementById("task-list");
@@ -263,6 +243,8 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var toolPanel = document.getElementById("tool-panel");
   var toolRequired = document.getElementById("tool-required");
   var toolForbidden = document.getElementById("tool-forbidden");
+  var toolOrder = document.getElementById("tool-order");
+  var toolSequence = document.getElementById("tool-sequence");
   var toolMax = document.getElementById("tool-max");
   var toolNoErrors = document.getElementById("tool-no-errors");
   var failBlock = document.getElementById("fail-block");
@@ -272,7 +254,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var stepsBody = document.getElementById("steps-body");
   var reportLink = document.getElementById("report-link");
   var reportFrame = document.getElementById("report-frame");
-  var presetButtons = Array.prototype.slice.call(document.querySelectorAll(".preset"));
 
   function makeTaskRow(input, expect) {
     var row = document.createElement("div");
@@ -310,28 +291,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     return row;
   }
 
-  function applyPreset(name) {
-    var preset = PRESETS[name];
-    if (!preset) return;
-    agentInput.value = preset.agent;
-    taskList.innerHTML = "";
-    preset.tasks.forEach(function (task) { addTaskRow(task.input, task.expect); });
-    toolPanel.hidden = !preset.toolMode;
-    presetButtons.forEach(function (btn) {
-      var active = btn.getAttribute("data-preset") === name;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-pressed", active ? "true" : "false");
-    });
-    errorBox.hidden = true;
-    resultSection.hidden = true;
-  }
-
-  presetButtons.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      applyPreset(btn.getAttribute("data-preset") || "simple");
-    });
-  });
-
   addTaskBtn.addEventListener("click", function () {
     var row = addTaskRow("", "");
     var inputEl = row.querySelector(".task-input");
@@ -345,12 +304,16 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   }
 
   function toolBehaviorFromPanel() {
-    if (toolPanel.hidden) return null;
+    if (!toolPanel.open) return null;
     var behavior = {};
     var required = splitTools(toolRequired.value);
     var forbidden = splitTools(toolForbidden.value);
+    var order = splitTools(toolOrder.value);
+    var sequence = splitTools(toolSequence.value);
     if (required.length) behavior.required_tools = required;
     if (forbidden.length) behavior.forbidden_tools = forbidden;
+    if (order.length) behavior.tool_order = order;
+    if (sequence.length) behavior.expected_tool_calls = sequence;
     var maxRaw = toolMax.value.trim();
     if (maxRaw !== "") {
       var maxCalls = Number(maxRaw);
@@ -597,7 +560,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     }
   });
 
-  applyPreset("simple");
+  addTaskRow("2025 年 Q4 营收是多少？", "200万");
 })();
 </script>
 </body>
