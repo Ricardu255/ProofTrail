@@ -32,8 +32,10 @@ def test_cli_run_writes_results_and_markdown(tmp_path, capsys):
     out_dir = tmp_path / "runs" / "cli-run-1"
     results_path = out_dir / "results.json"
     report_path = out_dir / "report.md"
+    html_path = out_dir / "report.html"
     assert results_path.exists()
     assert report_path.exists()
+    assert html_path.exists()
     document = json.loads(results_path.read_text(encoding="utf-8"))
     assert document["status"] == "passed"
     assert document["summary"]["task_success_rate"] == 1.0
@@ -120,6 +122,9 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
     assert "## Policy gate" in report
     assert "**passed** (10/10)" in report
     assert "| min_task_success_rate | PASS |" in report
+    html = (out_dir / "report.html").read_text(encoding="utf-8")
+    assert "Policy gate" in html
+    assert "Headline metrics" in html
     queue_path = out_dir / "review_queue.jsonl"
     assert queue_path.exists()
     rows = [json.loads(line) for line in queue_path.read_text(encoding="utf-8").splitlines() if line]

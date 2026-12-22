@@ -329,6 +329,7 @@ prooftrail run \
 .prooftrail/runs/<run_id>/
 ├── results.json        # 事实源：run 信息 + summary + 每个 case 的 checks / trace / 指标
 ├── report.md           # 由 results.json 渲染的 Markdown 报告
+├── report.html         # 自包含 HTML 报告（内联样式，可直接浏览器打开）
 └── review_queue.jsonl  # 待人工复核：硬失败 + 软告警/候选用例
 ```
 
@@ -366,7 +367,7 @@ src/prooftrail/
 ├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
 ├── locking.py       # 跨平台运行互斥文件锁
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比
-├── report.py        # results.json + report.md + review_queue.jsonl + 对比报告
+├── report.py        # results.json + report.md + report.html + review_queue.jsonl + 对比报告
 └── cli.py           # run / release / compare / gate / review / export
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
