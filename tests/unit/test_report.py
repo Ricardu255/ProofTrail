@@ -1,5 +1,5 @@
-from prooftrail.metrics import summarize_records
-from prooftrail.report import render_html
+from prooftrail.metrics import compare_documents, summarize_records
+from prooftrail.report import render_compare, render_html
 
 
 def test_render_html_escapes_dynamic_values_and_contains_sections():
@@ -90,3 +90,65 @@ def test_render_html_includes_policy_and_failures():
     assert "需要关注" in html
     assert 'data-result="fail"' in html
     assert 'data-filter="fail"' in html
+
+
+def _compare_doc(run_id, passed):
+    checks = [] if passed else [
+        {
+            "layer": "structure",
+            "level": "hard",
+            "name": "expected_keyword",
+            "passed": False,
+            "message": "final answer must contain expected.keyword",
+            "dimension": "correctness",
+            "score": None,
+        }
+    ]
+    record = {
+        "case": {"case_id": "c1", "scenario": "normal", "suite": "s"},
+        "hard_pass": passed,
+        "soft_warning_count": 0,
+        "checks": checks,
+        "trace": {"trace_id": "c1", "final_output": "answer", "events": []},
+        "trial_hard_passes": [passed],
+        "wall_ms": 5.0,
+        "metadata": {},
+    }
+    return {
+        "run": {"run_id": run_id},
+        "summary": summarize_records([record]),
+        "results": [record],
+    }
+
+
+def test_render_compare_shows_improved_reasons():
+    comparison = compare_documents(_compare_doc("v1", False), _compare_doc("v2", True))
+    assert comparison["verdict"] == "improved"
+    text = render_compare(comparison)
+    assert "## 变化原因" in text
+    assert "### 变好原因" in text
+    assert "修复失败检查：structure/expected_keyword" in text
+    assert "任务成功率 0.0% → 100.0%" in text
+
+
+def test_compare_mixed_verdict_when_quality_up_but_latency_worse():
+    baseline = _compare_doc("v1", False)
+    candidate = _compare_doc("v2", True)
+    record = candidate["results"][0]
+    record["trace"]["events"] = [
+        {
+            "module": "LLM",
+            "action": "answer",
+            "status": "ok",
+            "duration_ms": 500,
+            "fields": {},
+            "tokens": {},
+        }
+    ]
+    candidate["summary"] = summarize_records([record])
+    comparison = compare_documents(baseline, candidate)
+    assert comparison["verdict"] == "mixed"
+    text = render_compare(comparison)
+    assert "### 变好原因" in text
+    assert "### 变差原因" in text
+    assert "P95 延迟 0 ms → 500 ms" in text

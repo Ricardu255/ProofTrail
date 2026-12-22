@@ -293,5 +293,27 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
         lines += ["", f"## {label}", ""]
         items = comparison.get(key) or []
         lines.extend([f"- `{case_id}`" for case_id in items] or ["- None"])
+    reasons = comparison.get("reasons") or {}
+    lines += ["", "## 变化原因", ""]
+    has_reason = False
+    for title, key in (("变好原因", "improved"), ("变差原因", "regressed")):
+        entries = reasons.get(key) or []
+        if not entries:
+            continue
+        has_reason = True
+        lines += [f"### {title}", ""]
+        for entry in entries:
+            detail = str(entry.get("detail") or "")
+            if entry.get("type") == "case" and entry.get("new_failed_checks"):
+                details = "; ".join(
+                    f"{check.get('name')}: {check.get('message')}"
+                    for check in entry["new_failed_checks"]
+                )
+                if details:
+                    detail = f"{detail}（{details}）"
+            lines.append(f"- {detail}")
+        lines.append("")
+    if not has_reason:
+        lines.append("- 无变化")
     lines.append("")
     return "\n".join(lines)

@@ -394,9 +394,159 @@ def compare_documents(
         cand_rate = float((cand_dims.get(dim) or {}).get("pass_rate", 0.0))
         dimension_deltas[dim] = round(cand_rate - base_rate, 4)
 
-    if regressions or metric_deltas["task_success_rate"] < 0:
+    # Explain why: per-case check changes, dimension changes and metric changes.
+    improved_reasons: list[dict[str, Any]] = []
+    regressed_reasons: list[dict[str, Any]] = []
+
+    def _failed(record: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+        return {
+            f"{check.get('layer', '?')}/{check.get('name', '?')}": check
+            for check in record.get("checks", [])
+            if not check.get("passed")
+        }
+
+    for case_id in improvements:
+        before_checks = _failed(base_cases[case_id])
+        after_checks = _failed(cand_cases[case_id])
+        fixed = sorted(set(before_checks) - set(after_checks))
+        detail = (
+            "修复失败检查：" + ", ".join(fixed)
+            if fixed
+            else "硬检查从失败变为全部通过"
+        )
+        improved_reasons.append(
+            {
+                "type": "case",
+                "case_id": case_id,
+                "checks_fixed": fixed,
+                "detail": detail,
+            }
+        )
+    for case_id in regressions:
+        before_checks = _failed(base_cases[case_id])
+        after_checks = _failed(cand_cases[case_id])
+        new_keys = sorted(set(after_checks) - set(before_checks))
+        persisting = sorted(set(after_checks) & set(before_checks))
+        new_checks = [
+            {
+                "name": key,
+                "message": str(after_checks[key].get("message") or ""),
+            }
+            for key in new_keys
+        ]
+        if new_keys:
+            detail = "新增失败检查：" + ", ".join(new_keys)
+        elif persisting:
+            detail = "原有失败检查仍未修复：" + ", ".join(persisting)
+        else:
+            detail = "硬检查从通过变为失败"
+        regressed_reasons.append(
+            {
+                "type": "case",
+                "case_id": case_id,
+                "new_failed_checks": new_checks,
+                "persisting_failed_checks": persisting,
+                "detail": detail,
+            }
+        )
+
+    for dim, delta in dimension_deltas.items():
+        if delta == 0:
+            continue
+        dim_before = float((base_dims.get(dim) or {}).get("pass_rate", 0.0))
+        dim_after = float((cand_dims.get(dim) or {}).get("pass_rate", 0.0))
+        entry = {
+            "type": "dimension",
+            "name": dim,
+            "before": round(dim_before, 4),
+            "after": round(dim_after, 4),
+            "delta": delta,
+            "detail": f"维度 {dim} 通过率 {dim_before:.1%} → {dim_after:.1%}",
+        }
+        (improved_reasons if delta > 0 else regressed_reasons).append(entry)
+
+    metric_specs: list[tuple[str, str, bool, float, float, str]] = [
+        (
+            "task_success_rate",
+            "任务成功率",
+            True,
+            task_rate_before,
+            task_rate_after,
+            "pct",
+        ),
+        (
+            "p95_latency_ms",
+            "P95 延迟",
+            False,
+            float((base_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
+            float((cand_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
+            "ms",
+        ),
+        (
+            "avg_tokens",
+            "平均 Token",
+            False,
+            float((base_summary.get("tokens") or {}).get("avg_total", 0.0)),
+            float((cand_summary.get("tokens") or {}).get("avg_total", 0.0)),
+            "num",
+        ),
+        (
+            "avg_cost",
+            "平均成本",
+            False,
+            float((base_summary.get("cost") or {}).get("avg", 0.0)),
+            float((cand_summary.get("cost") or {}).get("avg", 0.0)),
+            "cost",
+        ),
+        (
+            "soft_warning_total",
+            "软告警数",
+            False,
+            float(base_summary.get("soft_warning_total", 0)),
+            float(cand_summary.get("soft_warning_total", 0)),
+            "int",
+        ),
+    ]
+
+    def _fmt(value: float, kind: str) -> str:
+        if kind == "pct":
+            return f"{value * 100:.1f}%"
+        if kind == "ms":
+            return f"{value:.0f} ms"
+        if kind == "num":
+            return f"{value:.1f}"
+        if kind == "cost":
+            return f"{value:.4f}"
+        return str(int(value))
+
+    perf_worse = False
+    perf_better = False
+    for key, label, higher_better, base_value, cand_value, kind in metric_specs:
+        delta = metric_deltas[key]
+        if delta == 0:
+            continue
+        better = (delta > 0) == higher_better
+        if key != "task_success_rate":
+            perf_worse = perf_worse or not better
+            perf_better = perf_better or better
+        entry = {
+            "type": "metric",
+            "metric": key,
+            "label": label,
+            "before": base_value,
+            "after": cand_value,
+            "delta": delta,
+            "detail": f"{label} {_fmt(base_value, kind)} → {_fmt(cand_value, kind)}",
+        }
+        (improved_reasons if better else regressed_reasons).append(entry)
+
+    quality_worse = bool(regressions) or metric_deltas["task_success_rate"] < 0
+    quality_better = bool(improvements) or metric_deltas["task_success_rate"] > 0
+    if quality_worse or (perf_worse and not quality_better):
         verdict = "regressed"
-    elif improvements or metric_deltas["task_success_rate"] > 0:
+    elif quality_better and perf_worse:
+        verdict = "mixed"
+    elif quality_better or perf_better:
         verdict = "improved"
     else:
         verdict = "unchanged"
@@ -411,4 +561,8 @@ def compare_documents(
         "added": added,
         "removed": removed,
         "unchanged": unchanged,
+        "reasons": {
+            "improved": improved_reasons,
+            "regressed": regressed_reasons,
+        },
     }

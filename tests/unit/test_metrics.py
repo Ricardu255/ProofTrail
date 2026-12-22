@@ -198,6 +198,129 @@ def test_compare_documents_detects_regressions_and_improvements():
     assert comparison["dimension_deltas"]["correctness"] == pytest.approx(0.0)
 
 
+def test_compare_documents_explains_improvements_and_regressions():
+    def rec(case_id, passed, duration, checks=None):
+        record = _record(case_id, passed, checks=checks or [])
+        record["trace"]["events"] = [
+            {
+                "module": "LLM",
+                "action": "answer",
+                "status": "ok",
+                "duration_ms": duration,
+                "fields": {},
+                "tokens": {},
+            }
+        ]
+        return record
+
+    kw_fail = [
+        {
+            "layer": "structure",
+            "level": "hard",
+            "name": "expected_keyword",
+            "passed": False,
+            "message": "final answer must contain expected.keyword",
+            "dimension": "correctness",
+            "score": None,
+        }
+    ]
+    tool_fail = [
+        {
+            "layer": "behavior",
+            "level": "hard",
+            "name": "required_tools",
+            "passed": False,
+            "message": "required tool call(s) missing: search",
+            "dimension": "tool_use",
+            "score": None,
+        }
+    ]
+    kw_pass = [
+        dict(kw_fail[0], passed=True, message="final answer must contain expected.keyword")
+    ]
+    tool_pass = [
+        {
+            "layer": "behavior",
+            "level": "hard",
+            "name": "required_tools",
+            "passed": True,
+            "message": "required tools observed",
+            "dimension": "tool_use",
+            "score": None,
+        }
+    ]
+    baseline = _doc(
+        "base",
+        [
+            rec("c1", False, 100, kw_fail),
+            rec("c2", True, 100, kw_pass + tool_pass),
+        ],
+    )
+    candidate = _doc(
+        "cand",
+        [
+            rec("c1", True, 300, kw_pass),
+            rec("c2", False, 300, kw_pass + tool_fail),
+        ],
+    )
+    comparison = compare_documents(baseline, candidate)
+    assert comparison["verdict"] == "regressed"
+    improved = comparison["reasons"]["improved"]
+    regressed = comparison["reasons"]["regressed"]
+    improved_case = [r for r in improved if r["type"] == "case"][0]
+    assert improved_case["case_id"] == "c1"
+    assert improved_case["checks_fixed"] == ["structure/expected_keyword"]
+    regressed_case = [r for r in regressed if r["type"] == "case"][0]
+    assert regressed_case["case_id"] == "c2"
+    assert regressed_case["new_failed_checks"][0]["name"] == "behavior/required_tools"
+    assert "required tool call(s) missing: search" in regressed_case["new_failed_checks"][0]["message"]
+    regressed_metrics = {r["metric"] for r in regressed if r["type"] == "metric"}
+    assert "p95_latency_ms" in regressed_metrics
+    regressed_dims = {r["name"] for r in regressed if r["type"] == "dimension"}
+    assert "tool_use" in regressed_dims
+    improved_dims = {r["name"] for r in improved if r["type"] == "dimension"}
+    assert "correctness" in improved_dims
+
+
+def test_compare_documents_mixed_when_quality_better_but_latency_worse():
+    def rec(case_id, passed, duration, checks=None):
+        record = _record(case_id, passed, checks=checks or [])
+        record["trace"]["events"] = [
+            {
+                "module": "LLM",
+                "action": "answer",
+                "status": "ok",
+                "duration_ms": duration,
+                "fields": {},
+                "tokens": {},
+            }
+        ]
+        return record
+
+    kw_fail = [
+        {
+            "layer": "structure",
+            "level": "hard",
+            "name": "expected_keyword",
+            "passed": False,
+            "message": "missing keyword",
+            "dimension": "correctness",
+            "score": None,
+        }
+    ]
+    comparison = compare_documents(
+        _doc("base", [rec("c1", False, 100, kw_fail)]),
+        _doc("cand", [rec("c1", True, 400)]),
+    )
+    assert comparison["verdict"] == "mixed"
+    assert "p95_latency_ms" in {
+        r["metric"] for r in comparison["reasons"]["regressed"] if r["type"] == "metric"
+    }
+    assert "task_success_rate" in {
+        r["metric"] for r in comparison["reasons"]["improved"] if r["type"] == "metric"
+    }
+
+
 def test_compare_documents_improved_and_unchanged():
     failing = [
         {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None}

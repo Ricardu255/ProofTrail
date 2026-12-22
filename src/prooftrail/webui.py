@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlparse
 from .adapters.simple import load_simple_agent
 from .datasets import load_adapter
 from .engine import EvaluationEngine
+from .metrics import compare_documents
 from .models import EvalCase
 from .policy import evaluate_policy
 from .report import write_run_artifacts
@@ -238,6 +239,8 @@ def run_ui_evaluation(
 
     run_id = f"ui-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
     store = ResultStore(db_path)
+    previous_run_id: str | None = None
+    previous_document: dict[str, Any] | None = None
     try:
         engine = EvaluationEngine(
             adapter,
@@ -247,6 +250,12 @@ def run_ui_evaluation(
             timeout_seconds=timeout,
         )
         document = engine.run_suite(cases, suite="ui", source="online", run_id=run_id)
+        runs = store.list_runs()
+        previous_run_id = next(
+            (item["run_id"] for item in runs if item["run_id"] != run_id), None
+        )
+        if previous_run_id is not None:
+            previous_document = store.load_document(previous_run_id)
     finally:
         store.close()
 
@@ -254,6 +263,11 @@ def run_ui_evaluation(
         document["policy_gate"] = evaluate_policy(document, policy)
 
     artifacts = write_run_artifacts(document, Path(output_dir) / run_id)
+    comparison = (
+        compare_documents(previous_document, document)
+        if previous_document is not None
+        else None
+    )
     failed_cases = []
     case_details = []
     for record in document["results"]:
@@ -283,6 +297,8 @@ def run_ui_evaluation(
         "policy_gate": document.get("policy_gate"),
         "failed_cases": failed_cases,
         "cases": case_details,
+        "previous_run_id": previous_run_id,
+        "comparison": comparison,
         "report_url": f"/runs/{run_id}/report.html",
         "results_url": f"/runs/{run_id}/results.json",
         "artifacts": {name: str(path) for name, path in artifacts.items()},

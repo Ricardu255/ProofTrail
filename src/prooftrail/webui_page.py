@@ -80,6 +80,11 @@ details.advanced summary{cursor:pointer;font-size:15.5px;font-weight:650}
 .kpi-value.bad{color:var(--bad)}
 .kpi-value.warn{color:var(--warn)}
 .notice{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:10px 14px;font-size:15.5px;margin:0 0 14px}
+.compare-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.compare-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.compare-col{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:12px 16px}
+.compare-col-title{font-size:15.5px;font-weight:650;margin-bottom:4px}
+.reason-list{margin:0;padding-left:20px;font-size:15.5px;color:var(--ink);display:flex;flex-direction:column;gap:4px}
 .section-title{margin:20px 0 10px;font-size:17px;font-weight:700}
 .table-wrap{border:1px solid var(--border);border-radius:12px;overflow-x:auto;background:var(--surface)}
 table{width:100%;border-collapse:collapse;font-size:15.5px}
@@ -178,6 +183,24 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     <div id="policy-notice" class="notice" hidden></div>
     <div id="kpi-grid" class="kpi-grid"></div>
 
+    <div id="compare-block" hidden>
+      <div class="section-title">与上一版本对比</div>
+      <div class="compare-head">
+        <span id="compare-verdict" class="badge neutral"></span>
+        <span id="compare-runs" class="result-line"></span>
+      </div>
+      <div class="compare-grid">
+        <div class="compare-col">
+          <div class="compare-col-title">变好原因</div>
+          <ul id="reasons-improved" class="reason-list"></ul>
+        </div>
+        <div class="compare-col">
+          <div class="compare-col-title">变差原因</div>
+          <ul id="reasons-regressed" class="reason-list"></ul>
+        </div>
+      </div>
+    </div>
+
     <div id="tools-block" hidden>
       <div class="section-title">工具调用</div>
       <div class="table-wrap">
@@ -225,6 +248,11 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var resultLine = document.getElementById("result-line");
   var policyNotice = document.getElementById("policy-notice");
   var kpiGrid = document.getElementById("kpi-grid");
+  var compareBlock = document.getElementById("compare-block");
+  var compareVerdict = document.getElementById("compare-verdict");
+  var compareRuns = document.getElementById("compare-runs");
+  var reasonsImproved = document.getElementById("reasons-improved");
+  var reasonsRegressed = document.getElementById("reasons-regressed");
   var toolsBlock = document.getElementById("tools-block");
   var toolsBody = document.getElementById("tools-body");
   var toolChecks = document.getElementById("tool-checks");
@@ -578,6 +606,45 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     stepsSummary.textContent = "执行步骤（" + totalSteps + "）";
   }
 
+  var VERDICT_INFO = {
+    regressed: {label: "变差", tone: "bad"},
+    improved: {label: "变好", tone: "ok"},
+    mixed: {label: "好坏参半", tone: "warn"},
+    unchanged: {label: "持平", tone: "neutral"}
+  };
+
+  function fillReasonList(container, reasons) {
+    container.innerHTML = "";
+    if (!reasons || !reasons.length) {
+      var none = document.createElement("li");
+      none.textContent = "无";
+      container.appendChild(none);
+      return;
+    }
+    reasons.forEach(function (reason) {
+      var li = document.createElement("li");
+      li.textContent = reason.detail || String(reason);
+      container.appendChild(li);
+    });
+  }
+
+  function renderComparison(data) {
+    var comparison = data.comparison;
+    if (!comparison) {
+      compareBlock.hidden = true;
+      return;
+    }
+    var info = VERDICT_INFO[comparison.verdict] || {label: comparison.verdict, tone: "neutral"};
+    compareVerdict.className = "badge " + info.tone;
+    compareVerdict.textContent = info.label;
+    compareRuns.textContent = (comparison.baseline_run_id || "上一版本") + " → " +
+      (comparison.candidate_run_id || data.run_id);
+    var reasons = comparison.reasons || {};
+    fillReasonList(reasonsImproved, reasons.improved);
+    fillReasonList(reasonsRegressed, reasons.regressed);
+    compareBlock.hidden = false;
+  }
+
   function renderResult(data) {
     var passed = data.status === "passed";
     resultStatus.className = "badge " + (passed ? "ok" : "bad");
@@ -614,6 +681,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       policyNotice.hidden = true;
     }
 
+    renderComparison(data);
     renderTools(data.cases || []);
     renderChecks(data.cases || []);
     renderSteps(data.cases || []);

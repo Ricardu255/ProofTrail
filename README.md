@@ -19,7 +19,7 @@
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
 - **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
-- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。
+- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。连续运行两次后，页面会自动与上一次运行对比，给出「变好 / 变差 / 好坏参半 / 持平」以及变好/变差的具体原因（修复或新增了哪些检查、哪个维度/指标变化）。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
 ## 界面预览
@@ -114,7 +114,7 @@ prooftrail serve
 其他常用命令：
 
 ```bash
-# 对比两次运行，检测基线退化（退化时退出码为 1）
+# 对比两次运行，检测退化（退化/好坏参半时退出码为 1）
 prooftrail compare \
   --baseline .prooftrail/runs/<base_run>/results.json \
   --candidate .prooftrail/runs/<cand_run>/results.json

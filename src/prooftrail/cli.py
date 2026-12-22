@@ -301,7 +301,7 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(text, encoding="utf-8")
-    return 1 if comparison["verdict"] == "regressed" else 0
+    return 1 if comparison["verdict"] in {"regressed", "mixed"} else 0
 
 
 def _cmd_gate(args: argparse.Namespace) -> int:
