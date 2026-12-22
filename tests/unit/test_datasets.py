@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from prooftrail.datasets import case_manifest, load_cases, validate_cases
+from prooftrail.datasets import case_manifest, load_cases, manifest_digest, validate_cases
 from prooftrail.models import EvalCase
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +61,22 @@ def test_validate_cases_reports_metadata_errors():
     assert any("unknown semantic evaluator" in error for error in errors)
     assert any("unknown system_constraints" in error for error in errors)
     assert any("must be a list" in error for error in errors)
+
+
+def test_manifest_digest_is_stable_and_content_sensitive():
+    manifest = case_manifest(
+        [
+            EvalCase.from_dict({"id": "a", "input": "x", "expected": {"k": 1}}),
+            EvalCase.from_dict({"id": "b", "input": "y"}),
+        ]
+    )
+    digest = manifest_digest(manifest)
+    assert len(digest) == 64
+    assert digest == manifest_digest(dict(reversed(list(manifest.items()))))
+    changed = dict(manifest)
+    changed["a"] = "0" * 64
+    assert manifest_digest(changed) != digest
+    assert manifest_digest({}) != digest
 
 
 def test_case_manifest_changes_when_content_changes():

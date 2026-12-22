@@ -213,20 +213,21 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
 def test_ui_api_compares_with_previous_version_and_explains(ui_server):
     _server, base = ui_server
     payload = {
-        "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
-        "tasks": [{"input": "2025 年 Q4 营收是多少？", "expect": "错误关键词"}],
+        "agent": "examples/agents/simple_agent.py:respond",
+        "tasks": [{"input": "2025 年 Q4 营收是多少？", "expect": "200万"}],
     }
     status, first = _post_json(base + "/api/run", payload)
     assert status == 200 and first["status"] == "failed"
     assert first["previous_run_id"] is None
     assert first["comparison"] is None
 
-    payload["tasks"][0]["expect"] = "200万"
+    payload["agent"] = "examples/agents/tool_demo_agent.py:search_then_answer"
     status, second = _post_json(base + "/api/run", payload)
     assert status == 200 and second["status"] == "passed"
     assert second["previous_run_id"] == first["run_id"]
     comparison = second["comparison"]
-    assert comparison["verdict"] == "improved"
+    assert comparison["verdict"] == "mixed"
+    assert comparison["dataset"]["match"] is True
     assert comparison["baseline_run_id"] == first["run_id"]
     assert comparison["candidate_run_id"] == second["run_id"]
     improved = comparison["reasons"]["improved"]
@@ -236,6 +237,8 @@ def test_ui_api_compares_with_previous_version_and_explains(ui_server):
     metric_reasons = {r["metric"]: r["detail"] for r in improved if r["type"] == "metric"}
     assert metric_reasons["task_success_rate"] == "任务成功率 0.0% → 100.0%"
     assert any(r["type"] == "dimension" and r["name"] == "correctness" for r in improved)
+    regressed = comparison["reasons"]["regressed"]
+    assert any(r["type"] == "metric" for r in regressed)
 
 
 def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):

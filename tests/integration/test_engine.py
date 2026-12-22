@@ -16,6 +16,7 @@ from prooftrail import (
     load_adapter,
     load_cases,
 )
+from prooftrail.datasets import case_manifest, manifest_digest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,6 +51,7 @@ def test_smoke_example_runs_end_to_end(store):
     assert summary["semantic_advisory"]["answer_relevance"]["judged"] == 0
     assert set(summary["scenarios"]) == {"normal", "robustness", "grounding", "security", "simple"}
     assert store.get_run(doc["run_id"])["status"] == "passed"
+    assert doc["run"]["dataset_digest"] == manifest_digest(case_manifest(cases))
 
 
 def test_duplicate_trace_ids_fail_the_run(store):

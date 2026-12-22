@@ -189,6 +189,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <span id="compare-verdict" class="badge neutral"></span>
         <span id="compare-runs" class="result-line"></span>
       </div>
+      <div id="compare-dataset" class="notice" hidden></div>
       <div class="compare-grid">
         <div class="compare-col">
           <div class="compare-col-title">变好原因</div>
@@ -251,6 +252,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var compareBlock = document.getElementById("compare-block");
   var compareVerdict = document.getElementById("compare-verdict");
   var compareRuns = document.getElementById("compare-runs");
+  var compareDataset = document.getElementById("compare-dataset");
   var reasonsImproved = document.getElementById("reasons-improved");
   var reasonsRegressed = document.getElementById("reasons-regressed");
   var toolsBlock = document.getElementById("tools-block");
@@ -639,6 +641,20 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     compareVerdict.textContent = info.label;
     compareRuns.textContent = (comparison.baseline_run_id || "上一版本") + " → " +
       (comparison.candidate_run_id || data.run_id);
+    var dataset = comparison.dataset || {};
+    if (dataset.match === false) {
+      compareDataset.hidden = false;
+      compareDataset.textContent = "⚠ 数据集不一致：两次运行使用的测试内容不同，指标对比仅供参考";
+      compareDataset.style.background = "var(--bad-bg)";
+      compareDataset.style.color = "var(--bad)";
+    } else if (dataset.match !== true) {
+      compareDataset.hidden = false;
+      compareDataset.textContent = "⚠ 无法确认两次运行使用同一数据集（缺少 dataset_digest）";
+      compareDataset.style.background = "var(--warn-bg)";
+      compareDataset.style.color = "var(--warn)";
+    } else {
+      compareDataset.hidden = true;
+    }
     var reasons = comparison.reasons || {};
     fillReasonList(reasonsImproved, reasons.improved);
     fillReasonList(reasonsRegressed, reasons.regressed);

@@ -11,7 +11,7 @@ from typing import Any
 
 from ._version import __version__
 from .behavior import behavior_checks, feedback_checks, tool_behavior_checks
-from .datasets import case_manifest
+from .datasets import case_manifest, manifest_digest
 from .metrics import summarize_records
 from .models import (
     CaseResult,
@@ -146,8 +146,10 @@ class EvaluationEngine:
         resume: bool,
         manifest: Mapping[str, str],
     ) -> dict[str, Any]:
+        dataset_digest = manifest_digest(manifest)
         metadata = {
             "case_count": len(cases),
+            "dataset_digest": dataset_digest,
             "framework_version": __version__,
             "workers": self.workers,
             "requested_workers": self.requested_workers,
@@ -243,6 +245,7 @@ class EvaluationEngine:
             "timeout_seconds": self.timeout_seconds,
             "run_identity": self.run_identity,
             "framework_version": __version__,
+            "dataset_digest": dataset_digest,
             "started_at": stored_run.get("started_at"),
             "finished_at": stored_run.get("finished_at"),
         }

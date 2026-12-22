@@ -339,6 +339,18 @@ def compare_documents(
     cand_summary = candidate.get("summary") or {}
     base_results = baseline.get("results") or []
     cand_results = candidate.get("results") or []
+    base_digest = (baseline.get("run") or {}).get("dataset_digest")
+    cand_digest = (candidate.get("run") or {}).get("dataset_digest")
+    if base_digest and cand_digest:
+        dataset_match: bool | None = base_digest == cand_digest
+        dataset_warnings = (
+            []
+            if dataset_match
+            else ["数据集摘要不一致：基线与候选使用的测试内容不同，指标对比仅供参考"]
+        )
+    else:
+        dataset_match = None
+        dataset_warnings = ["缺少 dataset_digest，无法确认基线与候选使用同一数据集"]
 
     base_cases = {r["case"]["case_id"]: r for r in base_results}
     cand_cases = {r["case"]["case_id"]: r for r in cand_results}
@@ -561,6 +573,12 @@ def compare_documents(
         "added": added,
         "removed": removed,
         "unchanged": unchanged,
+        "dataset": {
+            "baseline_digest": base_digest,
+            "candidate_digest": cand_digest,
+            "match": dataset_match,
+            "warnings": dataset_warnings,
+        },
         "reasons": {
             "improved": improved_reasons,
             "regressed": regressed_reasons,

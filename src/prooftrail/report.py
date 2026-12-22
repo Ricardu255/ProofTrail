@@ -274,6 +274,21 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
         f"- Improvements: {len(comparison.get('improvements') or [])}",
         f"- Added / removed cases: {len(comparison.get('added') or [])} / {len(comparison.get('removed') or [])}",
         "",
+        "## 数据集校验",
+        "",
+    ]
+    dataset = comparison.get("dataset") or {}
+    match = dataset.get("match")
+    match_label = "一致" if match is True else ("不一致" if match is False else "未知")
+    lines += [
+        f"- 状态：**{match_label}**",
+        f"- Baseline digest: `{dataset.get('baseline_digest') or 'unknown'}`",
+        f"- Candidate digest: `{dataset.get('candidate_digest') or 'unknown'}`",
+    ]
+    for warning in dataset.get("warnings") or []:
+        lines.append(f"- ⚠ {warning}")
+    lines += [
+        "",
         "## Metric deltas",
         "",
         "| Metric | Delta |",

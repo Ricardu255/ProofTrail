@@ -321,6 +321,28 @@ def test_compare_documents_mixed_when_quality_better_but_latency_worse():
     }
 
 
+def test_compare_documents_dataset_identity_and_warnings():
+    baseline = _doc("base", [_record("c1", True)])
+    baseline["run"]["dataset_digest"] = "digest-a"
+    candidate = _doc("cand", [_record("c1", True)])
+    candidate["run"]["dataset_digest"] = "digest-a"
+    same = compare_documents(baseline, candidate)
+    assert same["dataset"]["match"] is True
+    assert same["dataset"]["warnings"] == []
+
+    candidate["run"]["dataset_digest"] = "digest-b"
+    different = compare_documents(baseline, candidate)
+    assert different["dataset"]["match"] is False
+    assert different["dataset"]["baseline_digest"] == "digest-a"
+    assert different["dataset"]["candidate_digest"] == "digest-b"
+    assert different["dataset"]["warnings"]
+
+    legacy = _doc("old", [_record("c1", True)])
+    unknown = compare_documents(legacy, candidate)
+    assert unknown["dataset"]["match"] is None
+    assert unknown["dataset"]["warnings"]
+
+
 def test_compare_documents_improved_and_unchanged():
     failing = [
         {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None}

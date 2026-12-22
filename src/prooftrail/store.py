@@ -107,8 +107,13 @@ class ResultStore:
                 if not resume:
                     raise ValueError(f"run already exists; use resume to continue: {run_id}")
                 previous_metadata = json.loads(existing["metadata_json"])
-                stable_previous = {k: v for k, v in previous_metadata.items() if k != "case_count"}
-                stable_current = {k: v for k, v in metadata.items() if k != "case_count"}
+                stable_keys = {"case_count", "dataset_digest"}
+                stable_previous = {
+                    k: v for k, v in previous_metadata.items() if k not in stable_keys
+                }
+                stable_current = {
+                    k: v for k, v in metadata.items() if k not in stable_keys
+                }
                 if (
                     existing["adapter"] != adapter
                     or existing["suite"] != suite
@@ -282,6 +287,7 @@ class ResultStore:
             "timeout_seconds": metadata.get("timeout_seconds"),
             "run_identity": metadata.get("run_identity"),
             "framework_version": metadata.get("framework_version"),
+            "dataset_digest": metadata.get("dataset_digest"),
             "started_at": run["started_at"],
             "finished_at": run["finished_at"],
         }

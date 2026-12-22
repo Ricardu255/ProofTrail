@@ -122,9 +122,15 @@ def _compare_doc(run_id, passed):
 
 
 def test_render_compare_shows_improved_reasons():
-    comparison = compare_documents(_compare_doc("v1", False), _compare_doc("v2", True))
+    baseline = _compare_doc("v1", False)
+    candidate = _compare_doc("v2", True)
+    baseline["run"]["dataset_digest"] = "same-digest"
+    candidate["run"]["dataset_digest"] = "same-digest"
+    comparison = compare_documents(baseline, candidate)
     assert comparison["verdict"] == "improved"
     text = render_compare(comparison)
+    assert "## 数据集校验" in text
+    assert "状态：**一致**" in text
     assert "## 变化原因" in text
     assert "### 变好原因" in text
     assert "修复失败检查：structure/expected_keyword" in text

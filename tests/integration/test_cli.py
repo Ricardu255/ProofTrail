@@ -109,6 +109,38 @@ def test_cli_compare_identical_and_regressed(tmp_path):
     assert code == 1
     assert "Verdict: **regressed**" in out_md.read_text(encoding="utf-8")
 
+    assert (
+        main(
+            [
+                "compare",
+                "--baseline",
+                str(base_path),
+                "--candidate",
+                str(cand_path),
+                "--require-same-dataset",
+            ]
+        )
+        == 0
+    )
+    other_dataset = json.loads(cand_path.read_text(encoding="utf-8"))
+    other_dataset["run"]["dataset_digest"] = "different-dataset-digest"
+    other_path = tmp_path / "other-dataset.json"
+    other_path.write_text(json.dumps(other_dataset, ensure_ascii=False), encoding="utf-8")
+    assert main(["compare", "--baseline", str(base_path), "--candidate", str(other_path)]) == 0
+    assert (
+        main(
+            [
+                "compare",
+                "--baseline",
+                str(base_path),
+                "--candidate",
+                str(other_path),
+                "--require-same-dataset",
+            ]
+        )
+        == 2
+    )
+
 
 def test_cli_run_with_policy_and_review_queue(tmp_path):
     args = _run_args(tmp_path, "policy-run") + [

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +66,19 @@ def case_manifest(cases: Sequence[EvalCase]) -> dict[str, str]:
         ).encode("utf-8")
         manifest[case.case_id] = hashlib.sha256(canonical).hexdigest()
     return manifest
+
+
+def manifest_digest(manifest: Mapping[str, str]) -> str:
+    """Stable digest of a case manifest (independent of dict insertion order)."""
+    if not isinstance(manifest, Mapping):
+        raise ValueError("manifest must be a mapping")
+    canonical = json.dumps(
+        {str(key): str(value) for key, value in manifest.items()},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def validate_cases(cases: Sequence[EvalCase]) -> list[str]:

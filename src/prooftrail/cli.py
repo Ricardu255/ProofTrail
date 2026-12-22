@@ -79,12 +79,22 @@ def _build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--baseline", type=Path, required=True)
     compare.add_argument("--candidate", type=Path, required=True)
     compare.add_argument("--output", type=Path, help="optional markdown output path")
+    compare.add_argument(
+        "--require-same-dataset",
+        action="store_true",
+        help="return exit code 2 unless both runs share the same dataset digest",
+    )
 
     gate = commands.add_parser("gate", help="evaluate a results.json against a policy")
     gate.add_argument("--results", type=Path, required=True)
     gate.add_argument("--policy", type=Path, required=True)
     gate.add_argument("--baseline", type=Path, help="required for policy.regression rules")
     gate.add_argument("--output", type=Path, help="write markdown, or JSON if path ends with .json")
+    gate.add_argument(
+        "--require-same-dataset",
+        action="store_true",
+        help="return exit code 2 unless both runs share the same dataset digest",
+    )
 
     review = commands.add_parser("review", help="persist a human review decision")
     review.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
@@ -296,6 +306,12 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
     candidate = json.loads(args.candidate.read_text(encoding="utf-8"))
     comparison = compare_documents(baseline, candidate)
+    if args.require_same_dataset and (comparison.get("dataset") or {}).get("match") is not True:
+        print(
+            "dataset mismatch: baseline and candidate do not share the same dataset_digest",
+            file=sys.stderr,
+        )
+        return 2
     text = render_compare(comparison)
     print(text)
     if args.output:
@@ -310,6 +326,17 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     baseline = (
         json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
     )
+    if args.require_same_dataset:
+        if baseline is None:
+            print("error: --require-same-dataset requires --baseline", file=sys.stderr)
+            return 2
+        dataset_check = compare_documents(baseline, document).get("dataset") or {}
+        if dataset_check.get("match") is not True:
+            print(
+                "dataset mismatch: baseline and candidate do not share the same dataset_digest",
+                file=sys.stderr,
+            )
+            return 2
     try:
         result = evaluate_policy(document, policy, baseline)
     except ValueError as error:
