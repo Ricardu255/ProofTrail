@@ -287,6 +287,20 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
     ]
     for warning in dataset.get("warnings") or []:
         lines.append(f"- ⚠ {warning}")
+    statistics = comparison.get("statistics") or {}
+    if statistics:
+        ci = statistics.get("ci95") or [0.0, 0.0]
+        significance = "显著" if statistics.get("significant") else "不显著"
+        lines += [
+            "",
+            "## 配对统计",
+            "",
+            f"- 共同用例：{statistics.get('paired_cases', 0)}"
+            f"（改善 {statistics.get('improvements', 0)} / 退化 {statistics.get('regressions', 0)}）",
+            f"- 通过率差值：{float(statistics.get('delta', 0.0)) * 100:+.1f}%，"
+            f"95% CI [{float(ci[0]) * 100:+.1f}%, {float(ci[1]) * 100:+.1f}%]，"
+            f"McNemar p={float(statistics.get('p_value', 1.0)):.4f}（{significance}）",
+        ]
     lines += [
         "",
         "## Metric deltas",

@@ -189,6 +189,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <span id="compare-verdict" class="badge neutral"></span>
         <span id="compare-runs" class="result-line"></span>
       </div>
+      <div id="compare-stats" class="result-line" style="margin-bottom:8px" hidden></div>
       <div id="compare-dataset" class="notice" hidden></div>
       <div class="compare-grid">
         <div class="compare-col">
@@ -252,6 +253,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var compareBlock = document.getElementById("compare-block");
   var compareVerdict = document.getElementById("compare-verdict");
   var compareRuns = document.getElementById("compare-runs");
+  var compareStats = document.getElementById("compare-stats");
   var compareDataset = document.getElementById("compare-dataset");
   var reasonsImproved = document.getElementById("reasons-improved");
   var reasonsRegressed = document.getElementById("reasons-regressed");
@@ -641,6 +643,21 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     compareVerdict.textContent = info.label;
     compareRuns.textContent = (comparison.baseline_run_id || "上一版本") + " → " +
       (comparison.candidate_run_id || data.run_id);
+    var stats = comparison.statistics || {};
+    if (stats.paired_cases) {
+      var ci = stats.ci95 || [0, 0];
+      compareStats.hidden = false;
+      compareStats.textContent = "通过率差值 " +
+        (Number(stats.delta || 0) >= 0 ? "+" : "") +
+        (Number(stats.delta || 0) * 100).toFixed(1) + "% · 95% CI [" +
+        (Number(ci[0]) * 100).toFixed(1) + "%, " + (Number(ci[1]) * 100).toFixed(1) +
+        "%] · p=" + Number(stats.p_value || 1).toFixed(4) +
+        "（" + (stats.significant ? "显著" : "不显著") + "）· 共同用例 " +
+        stats.paired_cases + "（改善 " + (stats.improvements || 0) +
+        " / 退化 " + (stats.regressions || 0) + "）";
+    } else {
+      compareStats.hidden = true;
+    }
     var dataset = comparison.dataset || {};
     if (dataset.match === false) {
       compareDataset.hidden = false;

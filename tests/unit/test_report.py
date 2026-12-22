@@ -131,6 +131,8 @@ def test_render_compare_shows_improved_reasons():
     text = render_compare(comparison)
     assert "## 数据集校验" in text
     assert "状态：**一致**" in text
+    assert "## 配对统计" in text
+    assert "McNemar p=1.0000（不显著）" in text
     assert "## 变化原因" in text
     assert "### 变好原因" in text
     assert "修复失败检查：structure/expected_keyword" in text

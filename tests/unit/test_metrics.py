@@ -3,6 +3,8 @@ import pytest
 from prooftrail.metrics import (
     compare_documents,
     latency_stats,
+    mcnemar_exact_p,
+    paired_bootstrap_ci,
     pass_all_at_k,
     pass_at_k,
     percentile,
@@ -341,6 +343,48 @@ def test_compare_documents_dataset_identity_and_warnings():
     unknown = compare_documents(legacy, candidate)
     assert unknown["dataset"]["match"] is None
     assert unknown["dataset"]["warnings"]
+
+
+def test_paired_bootstrap_ci_and_mcnemar_helpers():
+    ci = paired_bootstrap_ci([0, 1, 0, 1], [1, 1, 0, 1], resamples=500, seed=7)
+    assert len(ci) == 2
+    assert 0.0 <= ci[0] <= ci[1] <= 1.0
+    assert ci == paired_bootstrap_ci([0, 1, 0, 1], [1, 1, 0, 1], resamples=500, seed=7)
+    assert paired_bootstrap_ci([], []) == [0.0, 0.0]
+    assert paired_bootstrap_ci([1, 1], [1, 1], resamples=100) == [0.0, 0.0]
+    with pytest.raises(ValueError):
+        paired_bootstrap_ci([1], [1, 2])
+    with pytest.raises(ValueError):
+        paired_bootstrap_ci([1], [2], resamples=0)
+
+    assert mcnemar_exact_p(0, 0) == 1.0
+    assert mcnemar_exact_p(0, 10) == pytest.approx(2 / 2**10, abs=1e-6)
+    assert mcnemar_exact_p(5, 5) == 1.0
+    with pytest.raises(ValueError):
+        mcnemar_exact_p(-1, 0)
+
+
+def test_compare_documents_paired_statistics_significance():
+    baseline = _doc("base", [_record(f"c{i}", False) for i in range(10)])
+    candidate = _doc("cand", [_record(f"c{i}", True) for i in range(10)])
+    comparison = compare_documents(baseline, candidate)
+    stats = comparison["statistics"]
+    assert stats["metric"] == "hard_pass_rate"
+    assert stats["paired_cases"] == 10
+    assert stats["delta"] == 1.0
+    assert stats["ci95"] == [1.0, 1.0]
+    assert stats["improvements"] == 10
+    assert stats["regressions"] == 0
+    assert stats["p_value"] == mcnemar_exact_p(0, 10)
+    assert stats["significant"] is True
+
+    one_flip = compare_documents(
+        _doc("base", [_record("c1", False)]), _doc("cand", [_record("c1", True)])
+    )["statistics"]
+    assert one_flip["paired_cases"] == 1
+    assert one_flip["delta"] == 1.0
+    assert one_flip["p_value"] == 1.0
+    assert one_flip["significant"] is False
 
 
 def test_compare_documents_improved_and_unchanged():

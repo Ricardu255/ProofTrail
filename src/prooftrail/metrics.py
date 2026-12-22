@@ -7,6 +7,7 @@ by :meth:`prooftrail.models.CaseResult.to_record`.
 from __future__ import annotations
 
 import math
+import random
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -58,6 +59,54 @@ def percentile(values: Sequence[float], p: float) -> float:
         return round(float(ordered[lower]), 2)
     weight = rank - lower
     return round(ordered[lower] * (1 - weight) + ordered[upper] * weight, 2)
+
+
+def paired_bootstrap_ci(
+    baseline_values: Sequence[float],
+    candidate_values: Sequence[float],
+    *,
+    resamples: int = 2000,
+    seed: int = 20260101,
+) -> list[float]:
+    """95% CI for the mean paired difference (candidate - baseline).
+
+    Resamples whole paired differences with replacement; deterministic for a seed.
+    """
+    if len(baseline_values) != len(candidate_values):
+        raise ValueError("baseline_values and candidate_values must have the same length")
+    if resamples < 1:
+        raise ValueError("resamples must be >= 1")
+    differences = [
+        float(candidate) - float(baseline)
+        for baseline, candidate in zip(baseline_values, candidate_values, strict=True)
+    ]
+    if not differences:
+        return [0.0, 0.0]
+    rng = random.Random(seed)
+    n = len(differences)
+    means = []
+    for _ in range(resamples):
+        total = 0.0
+        for _ in range(n):
+            total += differences[rng.randrange(n)]
+        means.append(total / n)
+    means.sort()
+    lower = means[int(0.025 * (resamples - 1))]
+    upper = means[int(0.975 * (resamples - 1))]
+    return [round(lower, 4), round(upper, 4)]
+
+
+def mcnemar_exact_p(regressions: int, improvements: int) -> float:
+    """Two-sided exact McNemar p-value from discordant case counts (b, c)."""
+    if regressions < 0 or improvements < 0:
+        raise ValueError("discordant counts must be non-negative")
+    discordant = regressions + improvements
+    if discordant == 0:
+        return 1.0
+    tail = sum(
+        math.comb(discordant, i) for i in range(0, min(regressions, improvements) + 1)
+    ) / (2 ** discordant)
+    return round(min(1.0, 2 * tail), 6)
 
 
 def latency_stats(values: Sequence[float]) -> dict[str, float]:
@@ -562,12 +611,37 @@ def compare_documents(
         verdict = "improved"
     else:
         verdict = "unchanged"
+
+    common_cases = sorted(set(base_cases) & set(cand_cases))
+    base_outcomes = [1.0 if base_cases[cid].get("hard_pass") else 0.0 for cid in common_cases]
+    cand_outcomes = [1.0 if cand_cases[cid].get("hard_pass") else 0.0 for cid in common_cases]
+    paired_delta = (
+        round(sum(c - b for b, c in zip(base_outcomes, cand_outcomes, strict=True)) / len(common_cases), 4)
+        if common_cases
+        else 0.0
+    )
+    ci95 = paired_bootstrap_ci(base_outcomes, cand_outcomes)
+    p_value = mcnemar_exact_p(len(regressions), len(improvements))
+    statistics = {
+        "metric": "hard_pass_rate",
+        "paired_cases": len(common_cases),
+        "delta": paired_delta,
+        "ci95": ci95,
+        "p_value": p_value,
+        "significant": p_value < 0.05,
+        "improvements": len(improvements),
+        "regressions": len(regressions),
+        "method": "paired_bootstrap_ci+exact_mcnemar",
+        "resamples": 2000,
+        "seed": 20260101,
+    }
     return {
         "verdict": verdict,
         "baseline_run_id": (baseline.get("run") or {}).get("run_id"),
         "candidate_run_id": (candidate.get("run") or {}).get("run_id"),
         "metric_deltas": metric_deltas,
         "dimension_deltas": dimension_deltas,
+        "statistics": statistics,
         "regressions": regressions,
         "improvements": improvements,
         "added": added,
