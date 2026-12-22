@@ -49,7 +49,7 @@ report.py 只消费 engine 产出的 JSON 文档；adapters/ 是唯一外部边�
    - 失败重试耗尽后生成 `execution_error` 硬失败记录，不中断其他 case。
 5. 对每条轨迹运行结构、行为、工具预设与反馈检查；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
 6. 全部结束后检查 `trace_id` 全局唯一性（重复则在两个 case 上追加硬失败 `unique_trace_id`），`finish_run`，计算指标并返回文档。
-7. CLI 把文档写入 `results.json`、`report.md` 与 `review_queue.jsonl`；`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
+7. CLI 把文档写入 `results.json`、`report.md`、`report.html` 与 `review_queue.jsonl`；`html_report.py` 只消费文档渲染零依赖仪表盘。`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
 
 ## 4. 存储模型
 

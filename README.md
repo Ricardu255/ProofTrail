@@ -18,6 +18,7 @@
 - **主流评测指标**（详见下方指标表）：任务成功率 + Wilson 95% 置信区间、pass@k / pass^k、工具调用精确匹配、延迟 P50/P95、Token 与成本、维度通过率、trial 一致性、LLM-as-judge 建议指标。
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
+- **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。16px 基准字号、浅色清新配色、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
 - **可复现证据**：`scripts/verify_evidence.py` 输出机器可读 JSON，不依赖任何 API Key。
 
 ## 架构
@@ -333,9 +334,11 @@ prooftrail run \
 .prooftrail/runs/<run_id>/
 ├── results.json        # 事实源：run 信息 + summary + 每个 case 的 checks / trace / 指标
 ├── report.md           # 由 results.json 渲染的 Markdown 报告
-├── report.html         # 自包含 HTML 报告（内联样式，可直接浏览器打开）
+├── report.html         # 自包含 HTML 仪表盘（核心指标、筛选/搜索、用例明细）
 └── review_queue.jsonl  # 待人工复核：硬失败 + 软告警/候选用例
 ```
+
+HTML 报告示例可直接用浏览器打开 [docs/demo-report.html](docs/demo-report.html)。
 
 ## 工程实践
 
@@ -377,8 +380,9 @@ src/prooftrail/
 ├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
 ├── locking.py       # 跨平台运行互斥文件锁
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比
-├── report.py        # results.json + report.md + report.html + review_queue.jsonl + 对比报告
-└── cli.py           # run / release / compare / gate / review / export
+├── report.py        # results.json + report.md + review_queue.jsonl + 对比报告
+├── html_report.py   # 自包含 HTML 仪表盘渲染（内联 CSS/JS，零外部依赖）
+└── cli.py           # run / release / compare / gate / review / export / validate / runs / report
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
 ├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / echo.jsonl

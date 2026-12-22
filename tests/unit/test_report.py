@@ -17,9 +17,9 @@ def test_render_html_escapes_dynamic_values_and_contains_sections():
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "a&amp;b" in html
-    assert "Headline metrics" in html
-    assert "Dimension breakdown" not in html
-    assert "Failed cases" in html
+    assert "核心指标" in html
+    assert "维度表现" not in html
+    assert "用例明细" in html
     assert "</html>" in html
 
 
@@ -65,7 +65,10 @@ def test_render_html_includes_policy_and_failures():
         ],
     }
     html = render_html(document)
-    assert "Policy gate" in html
+    assert "策略门禁" in html
     assert "min_cases" in html
     assert "c1" in html
     assert "final_output failed contains" in html
+    assert "需要关注" in html
+    assert 'data-result="fail"' in html
+    assert 'data-filter="fail"' in html

@@ -123,8 +123,10 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
     assert "**passed** (10/10)" in report
     assert "| min_task_success_rate | PASS |" in report
     html = (out_dir / "report.html").read_text(encoding="utf-8")
-    assert "Policy gate" in html
-    assert "Headline metrics" in html
+    assert "策略门禁" in html
+    assert "核心指标" in html
+    assert "用例明细" in html
+    assert "sales-001" in html
     queue_path = out_dir / "review_queue.jsonl"
     assert queue_path.exists()
     rows = [json.loads(line) for line in queue_path.read_text(encoding="utf-8").splitlines() if line]
