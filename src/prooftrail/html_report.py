@@ -11,23 +11,23 @@ from typing import Any
 _CSS = """
 :root{
   color-scheme: light;
-  --bg:#f2ede3;
-  --surface:#faf7f0;
-  --surface-soft:#f5f0e5;
-  --ink:#26231c;
-  --muted:#6a6154;
-  --border:#e0d8c8;
+  --bg:#f5f4f0;
+  --surface:#fdfcf9;
+  --surface-soft:#f4f3ee;
+  --ink:#22221f;
+  --muted:#64635c;
+  --border:#e3e1da;
   --accent:#2b6f5c;
   --accent-strong:#1f5948;
-  --accent-soft:#e3efe8;
+  --accent-soft:#e6f0ea;
   --ok:#256b47;
-  --ok-bg:#e3efe4;
+  --ok-bg:#e7f1ea;
   --bad:#a33a2c;
-  --bad-bg:#f9e7e2;
-  --warn:#8a6415;
-  --warn-bg:#f7ebcd;
+  --bad-bg:#f9e8e4;
+  --warn:#86631a;
+  --warn-bg:#f8f0dd;
   --radius:18px;
-  --shadow:0 1px 2px rgba(60,48,30,.05), 0 10px 26px rgba(60,48,30,.06);
+  --shadow:0 1px 2px rgba(40,40,32,.05), 0 10px 26px rgba(40,40,32,.055);
 }
 *{box-sizing:border-box}
 html{font-size:16px}
@@ -37,7 +37,7 @@ body{
   font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;
 }
 [hidden]{display:none!important}
-.topbar{background:rgba(250,247,240,.94);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.topbar{background:rgba(253,252,249,.94);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
 .topbar-inner{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 4px}
 .brand{font-size:20px;font-weight:750;color:var(--accent-strong)}
@@ -68,7 +68,7 @@ main.wrap{padding:30px 24px 64px}
 .badge.neutral{background:var(--accent-soft);color:var(--accent-strong)}
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:0 0 26px}
 .kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow);transition:transform .18s ease,box-shadow .18s ease}
-.kpi:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgba(60,48,30,.05),0 16px 32px rgba(60,48,30,.08)}
+.kpi:hover{transform:translateY(-2px);box-shadow:0 2px 4px rgba(40,40,32,.05),0 16px 32px rgba(40,40,32,.075)}
 .kpi-label{font-size:15px;color:var(--muted);margin-bottom:8px}
 .kpi-value{font-size:32px;font-weight:750;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
 .kpi-value.ok{color:var(--accent-strong)}
@@ -91,7 +91,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .dims{display:flex;flex-direction:column;gap:16px}
 .dim-row{display:grid;grid-template-columns:minmax(120px,170px) minmax(160px,1fr) auto;gap:16px;align-items:center}
 .dim-name{font-size:15.5px;font-weight:600;overflow-wrap:anywhere}
-.bar{height:10px;border-radius:999px;background:#e9e2d4;overflow:hidden}
+.bar{height:10px;border-radius:999px;background:#e9e7e0;overflow:hidden}
 .bar>span{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .35s ease}
 .bar>span.warn{background:#c9911d}
 .bar>span.bad{background:#bf4f3d}
@@ -106,7 +106,7 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 details.case{background:var(--surface-soft);border:1px solid var(--border);border-radius:14px;padding:0 18px;transition:background-color .2s ease,border-color .2s ease}
 details.case[open]{background:var(--surface)}
 details.case[open] .case-body{animation:softIn .22s ease both}
-details.case.fail{border-color:#e6c3b9}
+details.case.fail{border-color:#e7c6be}
 summary.case-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:16px 0;cursor:pointer;list-style:none}
 summary.case-summary::-webkit-details-marker{display:none}
 summary.case-summary::before{content:"▸";font-size:18px;color:var(--muted);transition:transform .15s ease}
@@ -129,7 +129,7 @@ footer{color:var(--muted);font-size:15px;padding:8px 0 0}
   .nav-link{padding:7px 11px;font-size:15.5px}
   main.wrap{padding:22px 18px 48px}
 }
-@media print{body{background:#faf7f0}.topbar{position:static}.panel,.kpi{box-shadow:none}details.case{break-inside:avoid}}
+@media print{body{background:#fdfcf9}.topbar{position:static}.panel,.kpi{box-shadow:none}details.case{break-inside:avoid}}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 """
 
