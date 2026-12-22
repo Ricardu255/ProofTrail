@@ -62,6 +62,11 @@ def test_render_ui_has_form_and_presets():
     assert "工具调用" in html
     assert 'id="task-list"' in html
     assert 'id="tools-block"' in html
+    assert 'id="tool-panel"' in html
+    assert 'id="tool-required"' in html
+    assert "必须调用" in html
+    assert "禁止调用" in html
+    assert "search_knowledge_base" in html
     assert "工具栏" not in html
     assert "三步完成" not in html
 
@@ -135,6 +140,58 @@ def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
     assert "200万" in calls[0]["output"]
     assert calls[0]["ok"] is True
     assert data["cases"][1]["tool_calls"] == []
+
+
+def test_ui_api_tool_behavior_passes_and_fails(ui_server):
+    _server, base = ui_server
+    tool_behavior = {
+        "required_tools": ["search_knowledge_base"],
+        "forbidden_tools": ["delete_all"],
+        "max_tool_calls": 3,
+        "no_tool_errors": True,
+    }
+    status, data = _post_json(
+        base + "/api/run",
+        {
+            "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
+            "tasks": [
+                {
+                    "input": "2025 年 Q4 营收是多少？",
+                    "expect": "200万",
+                    "tool_behavior": tool_behavior,
+                }
+            ],
+        },
+    )
+    assert status == 200
+    assert data["status"] == "passed"
+    checks = {c["name"]: c["passed"] for c in data["cases"][0]["tool_checks"]}
+    assert checks == {
+        "required_tools": True,
+        "forbidden_tools": True,
+        "max_tool_calls": True,
+        "no_tool_errors": True,
+    }
+    assert data["cases"][0]["tool_calls"][0]["name"] == "search_knowledge_base"
+
+    status, failed = _post_json(
+        base + "/api/run",
+        {
+            "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
+            "tasks": [
+                {
+                    "input": "2025 年 Q4 营收是多少？",
+                    "expect": "200万",
+                    "tool_behavior": {"required_tools": ["not_called"]},
+                }
+            ],
+        },
+    )
+    assert status == 200
+    assert failed["status"] == "failed"
+    failed_checks = {c["name"]: c["passed"] for c in failed["cases"][0]["tool_checks"]}
+    assert failed_checks == {"required_tools": False}
+    assert failed["failed_cases"][0]["case_id"] == "ui-001"
 
 
 def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):

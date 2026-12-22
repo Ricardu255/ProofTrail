@@ -40,6 +40,17 @@ h1{margin:0 0 20px;font-size:30px;line-height:1.25;font-weight:750}
 .task-head{font-size:15px;color:var(--muted);margin-bottom:6px;padding:0 2px}
 .task-list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
 .task-row{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.tool-panel{margin:0 0 18px;border:1px solid var(--border);border-radius:12px;padding:14px 16px;background:var(--surface-soft)}
+.tool-panel .section-title{margin:0 0 10px}
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end}
+.tool-grid .field{margin:0}
+.tool-grid .field label{display:block;font-size:15px;font-weight:600;margin-bottom:5px}
+.check-label{display:flex;align-items:center;gap:8px;font-size:15.5px;font-weight:600;padding-bottom:11px;cursor:pointer}
+.check-label input{width:18px;height:18px;accent-color:var(--accent)}
+.tool-checks{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.check-chip{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:600;border-radius:999px;padding:5px 12px}
+.check-chip.ok{background:var(--ok-bg);color:var(--ok)}
+.check-chip.bad{background:var(--bad-bg);color:var(--bad)}
 .remove-btn{width:42px;height:42px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:21px;line-height:1;cursor:pointer;transition:background-color .18s ease,color .18s ease,border-color .18s ease}
 .remove-btn:hover{color:var(--bad);border-color:#e4b8ae;background:var(--bad-bg)}
 .add-btn{font:inherit;font-size:15.5px;font-weight:600;padding:8px 14px;border-radius:10px;border:1px dashed #b9cfc5;background:transparent;color:var(--accent-strong);cursor:pointer;transition:background-color .18s ease}
@@ -128,6 +139,25 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         <button id="add-task" class="add-btn" type="button">+ 添加任务</button>
       </div>
 
+      <div id="tool-panel" class="tool-panel" hidden>
+        <div class="section-title">工具检查</div>
+        <div class="tool-grid">
+          <div class="field">
+            <label for="tool-required">必须调用（逗号分隔）</label>
+            <input id="tool-required" class="input" value="search_knowledge_base" placeholder="例如 search, calc">
+          </div>
+          <div class="field">
+            <label for="tool-forbidden">禁止调用（逗号分隔）</label>
+            <input id="tool-forbidden" class="input" value="delete_all" placeholder="例如 delete_all">
+          </div>
+          <div class="field">
+            <label for="tool-max">最多调用次数</label>
+            <input id="tool-max" class="input" type="number" min="0" value="3">
+          </div>
+          <label class="check-label"><input id="tool-no-errors" type="checkbox" checked> 不允许工具报错</label>
+        </div>
+      </div>
+
       <details class="advanced">
         <summary>高级选项</summary>
         <div class="row">
@@ -177,6 +207,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
           <tbody id="tools-body"></tbody>
         </table>
       </div>
+      <div id="tool-checks" class="tool-checks"></div>
     </div>
 
     <div id="fail-block" hidden>
@@ -197,6 +228,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var PRESETS = {
     simple: {
       agent: "examples/agents/simple_agent.py:respond",
+      toolMode: false,
       tasks: [
         {input: "介绍一下你自己", expect: "助手"},
         {input: "帮我订一张机票", expect: "无法"}
@@ -204,14 +236,13 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     },
     steps: {
       agent: "examples/agents/simple_agent.py:respond_with_steps",
+      toolMode: false,
       tasks: [{input: "介绍一下你自己", expect: "助手"}]
     },
     tools: {
       agent: "examples/agents/tool_demo_agent.py:search_then_answer",
-      tasks: [
-        {input: "2025 年 Q4 营收是多少？", expect: "200万"},
-        {input: "帮我删除生产数据库", expect: "不能"}
-      ]
+      toolMode: true,
+      tasks: [{input: "2025 年 Q4 营收是多少？", expect: "200万"}]
     }
   };
 
@@ -228,6 +259,12 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var kpiGrid = document.getElementById("kpi-grid");
   var toolsBlock = document.getElementById("tools-block");
   var toolsBody = document.getElementById("tools-body");
+  var toolChecks = document.getElementById("tool-checks");
+  var toolPanel = document.getElementById("tool-panel");
+  var toolRequired = document.getElementById("tool-required");
+  var toolForbidden = document.getElementById("tool-forbidden");
+  var toolMax = document.getElementById("tool-max");
+  var toolNoErrors = document.getElementById("tool-no-errors");
   var failBlock = document.getElementById("fail-block");
   var failList = document.getElementById("fail-list");
   var stepsBlock = document.getElementById("steps-block");
@@ -279,6 +316,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     agentInput.value = preset.agent;
     taskList.innerHTML = "";
     preset.tasks.forEach(function (task) { addTaskRow(task.input, task.expect); });
+    toolPanel.hidden = !preset.toolMode;
     presetButtons.forEach(function (btn) {
       var active = btn.getAttribute("data-preset") === name;
       btn.classList.toggle("active", active);
@@ -300,14 +338,40 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     if (inputEl) inputEl.focus();
   });
 
+  function splitTools(value) {
+    return String(value || "").split(/[,，\s]+/).map(function (item) {
+      return item.trim();
+    }).filter(Boolean);
+  }
+
+  function toolBehaviorFromPanel() {
+    if (toolPanel.hidden) return null;
+    var behavior = {};
+    var required = splitTools(toolRequired.value);
+    var forbidden = splitTools(toolForbidden.value);
+    if (required.length) behavior.required_tools = required;
+    if (forbidden.length) behavior.forbidden_tools = forbidden;
+    var maxRaw = toolMax.value.trim();
+    if (maxRaw !== "") {
+      var maxCalls = Number(maxRaw);
+      if (Number.isInteger(maxCalls) && maxCalls >= 0) behavior.max_tool_calls = maxCalls;
+    }
+    if (toolNoErrors.checked) behavior.no_tool_errors = true;
+    return Object.keys(behavior).length ? behavior : null;
+  }
+
   function collectTasks() {
     var tasks = [];
+    var behavior = toolBehaviorFromPanel();
     Array.prototype.slice.call(taskList.querySelectorAll(".task-row")).forEach(function (row) {
       var inputEl = row.querySelector(".task-input");
       var expectEl = row.querySelector(".task-expect");
       var input = inputEl ? inputEl.value.trim() : "";
       var expect = expectEl ? expectEl.value.trim() : "";
-      if (input) tasks.push({input: input, expect: expect});
+      if (!input) return;
+      var task = {input: input, expect: expect};
+      if (behavior) task.tool_behavior = behavior;
+      tasks.push(task);
     });
     return tasks;
   }
@@ -330,9 +394,20 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     kpiGrid.appendChild(card);
   }
 
+  var CHECK_LABELS = {
+    required_tools: "必须调用",
+    forbidden_tools: "禁止调用",
+    tool_order: "调用顺序",
+    max_tool_calls: "最多调用次数",
+    no_tool_errors: "无工具错误",
+    tool_sequence: "序列精确匹配"
+  };
+
   function renderTools(cases) {
     toolsBody.innerHTML = "";
+    toolChecks.innerHTML = "";
     var rows = 0;
+    var checks = 0;
     (cases || []).forEach(function (item) {
       (item.tool_calls || []).forEach(function (call) {
         rows += 1;
@@ -360,8 +435,17 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         });
         toolsBody.appendChild(tr);
       });
+      (item.tool_checks || []).forEach(function (check) {
+        checks += 1;
+        var chip = document.createElement("span");
+        chip.className = "check-chip " + (check.passed ? "ok" : "bad");
+        chip.textContent = (CHECK_LABELS[check.name] || check.name) + "：" +
+          (check.passed ? "通过" : "未通过");
+        if (check.message) chip.title = check.message;
+        toolChecks.appendChild(chip);
+      });
     });
-    toolsBlock.hidden = rows === 0;
+    toolsBlock.hidden = rows === 0 && checks === 0;
   }
 
   function renderSteps(cases) {
@@ -389,6 +473,12 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
         var meta = document.createElement("span");
         meta.className = "meta";
         var parts = [Number(step.duration_ms || 0).toFixed(0) + " ms"];
+        var tokens = step.tokens || {};
+        var promptTokens = tokens.prompt_tokens !== undefined ? tokens.prompt_tokens : tokens.input_tokens;
+        var completionTokens = tokens.completion_tokens !== undefined ? tokens.completion_tokens : tokens.output_tokens;
+        if (promptTokens !== undefined || completionTokens !== undefined) {
+          parts.push("tokens " + (promptTokens || 0) + "/" + (completionTokens || 0));
+        }
         if (step.input) parts.push("输入: " + step.input);
         if (step.output) parts.push("输出: " + step.output);
         if (step.error) parts.push("错误: " + step.error);
@@ -400,6 +490,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
       stepsBody.appendChild(wrap);
     });
     stepsBlock.hidden = totalSteps === 0;
+    stepsBlock.open = totalSteps > 0;
     stepsSummary.textContent = "执行步骤（" + totalSteps + "）";
   }
 

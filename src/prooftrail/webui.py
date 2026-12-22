@@ -168,12 +168,19 @@ def run_ui_evaluation(
         raise ValueError("at least one task is required")
     cases: list[EvalCase] = []
     for index, item in enumerate(tasks_raw, 1):
+        metadata: dict[str, Any] = {}
         if isinstance(item, str):
             text = item.strip()
             expect = ""
         elif isinstance(item, Mapping):
             text = str(item.get("input") or item.get("task") or "").strip()
             expect = str(item.get("expect") or item.get("keyword") or "").strip()
+            tool_behavior = item.get("tool_behavior")
+            if tool_behavior is not None:
+                if not isinstance(tool_behavior, Mapping):
+                    raise ValueError(f"task {index} tool_behavior must be an object")
+                if tool_behavior:
+                    metadata["tool_behavior"] = dict(tool_behavior)
         else:
             raise ValueError(f"task {index} must be text or an object")
         if not text:
@@ -186,6 +193,7 @@ def run_ui_evaluation(
                     "scenario": "adhoc",
                     "input": text,
                     "expected": expected,
+                    "metadata": metadata,
                 },
                 suite="ui",
             )
@@ -316,4 +324,13 @@ def _case_steps(record: Mapping[str, Any]) -> dict[str, Any]:
         "output": _text(trace.get("final_output", "")),
         "steps": steps,
         "tool_calls": [step for step in steps if step["type"] == "tool"],
+        "tool_checks": [
+            {
+                "name": str(check.get("name", "")),
+                "passed": bool(check.get("passed")),
+                "message": str(check.get("message") or ""),
+            }
+            for check in record.get("checks", [])
+            if check.get("dimension") == "tool_use"
+        ],
     }
