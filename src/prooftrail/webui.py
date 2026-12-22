@@ -231,7 +231,9 @@ def run_ui_evaluation(
 
     artifacts = write_run_artifacts(document, Path(output_dir) / run_id)
     failed_cases = []
+    case_details = []
     for record in document["results"]:
+        case_details.append(_case_steps(record))
         if record.get("hard_pass"):
             continue
         messages = [
@@ -256,7 +258,62 @@ def run_ui_evaluation(
         "summary": document["summary"],
         "policy_gate": document.get("policy_gate"),
         "failed_cases": failed_cases,
+        "cases": case_details,
         "report_url": f"/runs/{run_id}/report.html",
         "results_url": f"/runs/{run_id}/results.json",
         "artifacts": {name: str(path) for name, path in artifacts.items()},
+    }
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _case_steps(record: Mapping[str, Any]) -> dict[str, Any]:
+    case_id = str((record.get("case") or {}).get("case_id", ""))
+    trace = record.get("trace") or {}
+    steps: list[dict[str, Any]] = []
+    for event in trace.get("events") or []:
+        fields = event.get("fields") or {}
+        span_type = fields.get("span_type") or fields.get("kind")
+        is_tool = (
+            span_type == "tool"
+            or event.get("module") in {"Tool", "OpenAITool"}
+            or bool(fields.get("tool_name"))
+        )
+        status = str(event.get("status") or "ok")
+        ok = not event.get("error") and status.lower() not in {"error", "failed", "failure"}
+        tokens = event.get("tokens")
+        steps.append(
+            {
+                "type": "tool" if is_tool else "llm",
+                "module": str(event.get("module") or ""),
+                "name": str(
+                    fields.get("tool_name")
+                    or event.get("action")
+                    or ("tool" if is_tool else "step")
+                ),
+                "input": _text(fields.get("tool_input", fields.get("input", ""))),
+                "output": _text(fields.get("output", "")),
+                "status": status,
+                "ok": ok,
+                "error": _text(event.get("error")),
+                "duration_ms": round(float(event.get("duration_ms", 0.0) or 0.0), 2),
+                "tokens": dict(tokens) if isinstance(tokens, Mapping) else {},
+                "reason": _text(event.get("reason", "")),
+            }
+        )
+    return {
+        "case_id": case_id,
+        "hard_pass": bool(record.get("hard_pass")),
+        "output": _text(trace.get("final_output", "")),
+        "steps": steps,
+        "tool_calls": [step for step in steps if step["type"] == "tool"],
     }

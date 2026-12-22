@@ -52,27 +52,25 @@ def _post_json(url: str, payload: object) -> tuple[int, dict]:
         return error.code, json.loads(error.read().decode("utf-8"))
 
 
-def test_render_ui_has_form_and_tool_help():
+def test_render_ui_has_form_and_presets():
     html = render_ui()
-    assert "三步完成 Agent 评测" in html
+    assert "Agent 评测" in html
     assert 'id="run-form"' in html
-    assert "快速开始" in html
     assert 'data-preset="simple"' in html
-    assert 'data-preset="steps"' in html
     assert 'data-preset="tools"' in html
-    assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
+    assert "简单问答" in html
+    assert "工具调用" in html
     assert 'id="task-list"' in html
-    assert "添加一条任务" in html
-    assert "工具调用怎么评测" in html
-    assert "required_tools" in html
-    assert "expected_tool_calls" in html
+    assert 'id="tools-block"' in html
+    assert "工具栏" not in html
+    assert "三步完成" not in html
 
 
 def test_ui_index_and_static_report(ui_server):
     _server, base = ui_server
     status, body = _get(base + "/")
     assert status == 200
-    assert "三步完成 Agent 评测" in body.decode("utf-8")
+    assert "Agent 评测" in body.decode("utf-8")
     demo_status, demo_body = _get(base + "/demo-report.html")
     assert demo_status == 200
     assert "评测结果总览" in demo_body.decode("utf-8")
@@ -127,6 +125,16 @@ def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
     assert data["summary"]["tools"]["total_calls"] == 1
     assert data["summary"]["tools"]["error_rate"] == 0.0
     assert data["summary"]["tokens"]["total"] > 0
+    first = data["cases"][0]
+    assert first["case_id"] == "ui-001"
+    assert len(first["steps"]) == 3
+    calls = first["tool_calls"]
+    assert len(calls) == 1
+    assert calls[0]["name"] == "search_knowledge_base"
+    assert calls[0]["input"] == "2025 Q4 营收"
+    assert "200万" in calls[0]["output"]
+    assert calls[0]["ok"] is True
+    assert data["cases"][1]["tool_calls"] == []
 
 
 def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
@@ -145,6 +153,7 @@ def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
     assert data["status"] == "passed"
     assert data["policy_gate"]["status"] == "passed"
     assert data["summary"]["tokens"]["total"] > 0
+    assert [s["name"] for s in data["cases"][0]["steps"]] == ["plan", "answer"]
 
 
 def test_ui_api_validation_errors_and_path_traversal(ui_server, tmp_path):

@@ -34,6 +34,10 @@
 
 ![ProofTrail 本地 Web 评测台](docs/demo-ui.png)
 
+选择「工具调用」示例运行后，页面会直接列出每次工具调用的名称、输入、输出、状态与耗时，并可展开查看执行步骤：
+
+![ProofTrail 工具调用结果](docs/demo-ui-result.png)
+
 ## 架构
 
 ```mermaid
