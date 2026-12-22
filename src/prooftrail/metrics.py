@@ -6,6 +6,8 @@ by :meth:`prooftrail.models.CaseResult.to_record`.
 
 from __future__ import annotations
 
+import difflib
+import json
 import math
 import random
 from collections import defaultdict
@@ -178,6 +180,57 @@ def _record_trials(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
             "wall_ms": float(record.get("wall_ms", 0.0)),
         }
     ]
+
+
+def _record_output(record: Mapping[str, Any]) -> str:
+    trace = record.get("trace") or {}
+    value = trace.get("final_output", "")
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _value_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _record_tools(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    trace = record.get("trace") or {}
+    calls: list[dict[str, Any]] = []
+    for event in trace.get("events", []) or []:
+        fields = event.get("fields") or {}
+        span_type = fields.get("span_type") or fields.get("kind")
+        if not (
+            span_type == "tool"
+            or event.get("module") in {"Tool", "OpenAITool"}
+            or fields.get("tool_name")
+        ):
+            continue
+        status = str(event.get("status") or "ok")
+        ok = not event.get("error") and status.lower() not in {"error", "failed", "failure"}
+        calls.append(
+            {
+                "name": str(fields.get("tool_name") or event.get("action") or "tool"),
+                "input": _value_text(fields.get("tool_input", fields.get("input", ""))),
+                "output": _value_text(fields.get("output", "")),
+                "ok": ok,
+                "status": status,
+                "duration_ms": round(float(event.get("duration_ms", 0.0) or 0.0), 2),
+            }
+        )
+    return calls
 
 
 def summarize_records(
@@ -613,6 +666,55 @@ def compare_documents(
         verdict = "unchanged"
 
     common_cases = sorted(set(base_cases) & set(cand_cases))
+    case_diffs: list[dict[str, Any]] = []
+    for case_id in common_cases:
+        before = base_cases[case_id]
+        after = cand_cases[case_id]
+        before_pass = bool(before.get("hard_pass"))
+        after_pass = bool(after.get("hard_pass"))
+        before_output = _record_output(before)
+        after_output = _record_output(after)
+        before_tools = _record_tools(before)
+        after_tools = _record_tools(after)
+        output_changed = before_output != after_output
+        tools_changed = before_tools != after_tools
+        if before_pass == after_pass and not output_changed and not tools_changed:
+            continue
+        before_failed = _failed(before)
+        after_failed = _failed(after)
+        output_diff: list[str] = []
+        if output_changed:
+            output_diff = list(
+                difflib.unified_diff(
+                    before_output.splitlines(),
+                    after_output.splitlines(),
+                    fromfile="baseline",
+                    tofile="candidate",
+                    lineterm="",
+                    n=1,
+                )
+            )
+        case_diffs.append(
+            {
+                "case_id": case_id,
+                "direction": (
+                    "regressed"
+                    if before_pass and not after_pass
+                    else ("improved" if not before_pass and after_pass else "changed")
+                ),
+                "hard_pass_before": before_pass,
+                "hard_pass_after": after_pass,
+                "baseline_output": before_output,
+                "candidate_output": after_output,
+                "output_changed": output_changed,
+                "output_diff": output_diff,
+                "baseline_tools": before_tools,
+                "candidate_tools": after_tools,
+                "tools_changed": tools_changed,
+                "new_failed_checks": sorted(set(after_failed) - set(before_failed)),
+                "fixed_checks": sorted(set(before_failed) - set(after_failed)),
+            }
+        )
     base_outcomes = [1.0 if base_cases[cid].get("hard_pass") else 0.0 for cid in common_cases]
     cand_outcomes = [1.0 if cand_cases[cid].get("hard_pass") else 0.0 for cid in common_cases]
     paired_delta = (
@@ -642,6 +744,7 @@ def compare_documents(
         "metric_deltas": metric_deltas,
         "dimension_deltas": dimension_deltas,
         "statistics": statistics,
+        "case_diffs": case_diffs,
         "regressions": regressions,
         "improvements": improvements,
         "added": added,

@@ -85,6 +85,17 @@ details.advanced summary{cursor:pointer;font-size:15.5px;font-weight:650}
 .compare-col{background:var(--surface-soft);border:1px solid var(--border);border-radius:12px;padding:12px 16px}
 .compare-col-title{font-size:15.5px;font-weight:650;margin-bottom:4px}
 .reason-list{margin:0;padding-left:20px;font-size:15.5px;color:var(--ink);display:flex;flex-direction:column;gap:4px}
+.diff-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.diff-item{border:1px solid var(--border);border-radius:12px;padding:12px 14px;background:var(--surface)}
+.diff-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.diff-case{font-size:16px;font-weight:700}
+.diff-note{font-size:15px;color:var(--muted);margin:4px 0}
+.diff-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:8px}
+.diff-side{background:var(--surface-soft);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:0}
+.diff-side-title{font-size:15px;font-weight:650;color:var(--muted);margin-bottom:6px}
+.diff-block{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:15px;line-height:1.55}
+.diff-tool-item{font-size:15px;line-height:1.55;padding:4px 0;border-bottom:1px dashed var(--border);overflow-wrap:anywhere}
+.diff-tool-item:last-child{border-bottom:0}
 .section-title{margin:20px 0 10px;font-size:17px;font-weight:700}
 .table-wrap{border:1px solid var(--border);border-radius:12px;overflow-x:auto;background:var(--surface)}
 table{width:100%;border-collapse:collapse;font-size:15.5px}
@@ -201,6 +212,10 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
           <ul id="reasons-regressed" class="reason-list"></ul>
         </div>
       </div>
+      <details id="compare-diffs" class="steps-details" hidden>
+        <summary id="compare-diffs-summary">用例差异</summary>
+        <div id="compare-diffs-body" class="diff-list"></div>
+      </details>
     </div>
 
     <div id="tools-block" hidden>
@@ -257,6 +272,9 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
   var compareDataset = document.getElementById("compare-dataset");
   var reasonsImproved = document.getElementById("reasons-improved");
   var reasonsRegressed = document.getElementById("reasons-regressed");
+  var compareDiffs = document.getElementById("compare-diffs");
+  var compareDiffsSummary = document.getElementById("compare-diffs-summary");
+  var compareDiffsBody = document.getElementById("compare-diffs-body");
   var toolsBlock = document.getElementById("tools-block");
   var toolsBody = document.getElementById("tools-body");
   var toolChecks = document.getElementById("tool-checks");
@@ -632,6 +650,108 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     });
   }
 
+  var DIRECTION_INFO = {
+    regressed: {label: "变差", tone: "bad"},
+    improved: {label: "变好", tone: "ok"},
+    changed: {label: "有变化", tone: "warn"}
+  };
+
+  function makeDiffSide(title, text, isToolList) {
+    var side = document.createElement("div");
+    side.className = "diff-side";
+    var heading = document.createElement("div");
+    heading.className = "diff-side-title";
+    heading.textContent = title;
+    side.appendChild(heading);
+    if (isToolList) {
+      var tools = Array.isArray(text) ? text : [];
+      if (!tools.length) {
+        var none = document.createElement("div");
+        none.className = "diff-note";
+        none.textContent = "无工具调用";
+        side.appendChild(none);
+      } else {
+        tools.forEach(function (call) {
+          var row = document.createElement("div");
+          row.className = "diff-tool-item";
+          var parts = [call.name || "tool"];
+          if (call.input) parts.push(String(call.input));
+          var line = parts.join(" · ");
+          if (!call.ok) line += " · 失败";
+          if (call.output) line += " → " + String(call.output);
+          row.textContent = line;
+          side.appendChild(row);
+        });
+      }
+    } else {
+      var pre = document.createElement("pre");
+      pre.className = "diff-block";
+      pre.textContent = text || "（空）";
+      side.appendChild(pre);
+    }
+    return side;
+  }
+
+  function renderCaseDiffs(diffs) {
+    compareDiffsBody.innerHTML = "";
+    if (!diffs || !diffs.length) {
+      compareDiffs.hidden = true;
+      return;
+    }
+    compareDiffs.hidden = false;
+    compareDiffs.open = diffs.length <= 4;
+    compareDiffsSummary.textContent = "用例差异（" + diffs.length + "）";
+    diffs.forEach(function (diff) {
+      var item = document.createElement("div");
+      item.className = "diff-item";
+      var head = document.createElement("div");
+      head.className = "diff-head";
+      var caseEl = document.createElement("span");
+      caseEl.className = "diff-case";
+      caseEl.textContent = diff.case_id || "?";
+      var info = DIRECTION_INFO[diff.direction] || {label: String(diff.direction || ""), tone: "neutral"};
+      var badge = document.createElement("span");
+      badge.className = "badge " + info.tone;
+      badge.textContent = info.label;
+      var state = document.createElement("span");
+      state.className = "result-line";
+      state.textContent = (diff.hard_pass_before ? "通过" : "未通过") + " → " +
+        (diff.hard_pass_after ? "通过" : "未通过");
+      head.appendChild(caseEl);
+      head.appendChild(badge);
+      head.appendChild(state);
+      item.appendChild(head);
+
+      if (diff.fixed_checks && diff.fixed_checks.length) {
+        var fixedNote = document.createElement("div");
+        fixedNote.className = "diff-note";
+        fixedNote.textContent = "修复检查：" + diff.fixed_checks.join(", ");
+        item.appendChild(fixedNote);
+      }
+      if (diff.new_failed_checks && diff.new_failed_checks.length) {
+        var failNote = document.createElement("div");
+        failNote.className = "diff-note";
+        failNote.textContent = "新增失败检查：" + diff.new_failed_checks.join(", ");
+        item.appendChild(failNote);
+      }
+      if (diff.output_changed) {
+        var outputGrid = document.createElement("div");
+        outputGrid.className = "diff-grid";
+        outputGrid.appendChild(makeDiffSide("基线输出", diff.baseline_output, false));
+        outputGrid.appendChild(makeDiffSide("候选输出", diff.candidate_output, false));
+        item.appendChild(outputGrid);
+      }
+      if (diff.tools_changed) {
+        var toolsGrid = document.createElement("div");
+        toolsGrid.className = "diff-grid";
+        toolsGrid.appendChild(makeDiffSide("基线工具调用", diff.baseline_tools, true));
+        toolsGrid.appendChild(makeDiffSide("候选工具调用", diff.candidate_tools, true));
+        item.appendChild(toolsGrid);
+      }
+      compareDiffsBody.appendChild(item);
+    });
+  }
+
   function renderComparison(data) {
     var comparison = data.comparison;
     if (!comparison) {
@@ -675,6 +795,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--surface)}
     var reasons = comparison.reasons || {};
     fillReasonList(reasonsImproved, reasons.improved);
     fillReasonList(reasonsRegressed, reasons.regressed);
+    renderCaseDiffs(comparison.case_diffs || []);
     compareBlock.hidden = false;
   }
 

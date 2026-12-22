@@ -60,6 +60,7 @@ def test_render_ui_has_unified_form_and_tool_controls():
     assert "examples/agents/tool_demo_agent.py:search_then_answer" in html
     assert 'id="tool-panel"' in html or 'id="task-list"' in html
     assert 'id="compare-stats"' in html
+    assert 'id="compare-diffs"' in html
     assert 'id="task-list"' in html
     assert 'id="tools-block"' in html
     assert 'id="checks-block"' in html
@@ -235,6 +236,16 @@ def test_ui_api_compares_with_previous_version_and_explains(ui_server):
     assert stats["delta"] == 1.0
     assert stats["p_value"] == 1.0
     assert stats["significant"] is False
+    diffs = comparison["case_diffs"]
+    assert len(diffs) == 1
+    assert diffs[0]["case_id"] == "ui-001"
+    assert diffs[0]["output_changed"] is True
+    assert diffs[0]["tools_changed"] is True
+    assert diffs[0]["baseline_tools"] == []
+    assert [call["name"] for call in diffs[0]["candidate_tools"]] == [
+        "read_file",
+        "search_knowledge_base",
+    ]
     assert comparison["baseline_run_id"] == first["run_id"]
     assert comparison["candidate_run_id"] == second["run_id"]
     improved = comparison["reasons"]["improved"]

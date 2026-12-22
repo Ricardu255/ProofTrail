@@ -387,6 +387,52 @@ def test_compare_documents_paired_statistics_significance():
     assert one_flip["significant"] is False
 
 
+def test_compare_documents_case_output_and_tool_diffs():
+    def rec(case_id, output, tool_name=None):
+        record = _record(case_id, True, final=output)
+        events = []
+        if tool_name:
+            events.append(
+                {
+                    "module": "Tool",
+                    "action": tool_name,
+                    "status": "ok",
+                    "duration_ms": 50,
+                    "fields": {
+                        "span_type": "tool",
+                        "tool_name": tool_name,
+                        "tool_input": "Q4",
+                        "output": "evidence",
+                    },
+                    "tokens": {},
+                }
+            )
+        record["trace"]["events"] = events
+        return record
+
+    baseline = _doc("base", [rec("c1", "old answer"), rec("same", "same output", "search")])
+    candidate = _doc("cand", [rec("c1", "new answer", "search"), rec("same", "same output", "search")])
+    comparison = compare_documents(baseline, candidate)
+    diffs = comparison["case_diffs"]
+    assert len(diffs) == 1
+    diff = diffs[0]
+    assert diff["case_id"] == "c1"
+    assert diff["direction"] == "changed"
+    assert diff["output_changed"] is True
+    assert diff["baseline_output"] == "old answer"
+    assert diff["candidate_output"] == "new answer"
+    assert any("-old answer" in line for line in diff["output_diff"])
+    assert any("+new answer" in line for line in diff["output_diff"])
+    assert diff["tools_changed"] is True
+    assert diff["baseline_tools"] == []
+    assert diff["candidate_tools"][0]["name"] == "search"
+    assert diff["candidate_tools"][0]["input"] == "Q4"
+    assert diff["candidate_tools"][0]["output"] == "evidence"
+
+    same = compare_documents(baseline, baseline)
+    assert all(d["case_id"] != "same" for d in same["case_diffs"])
+
+
 def test_compare_documents_improved_and_unchanged():
     failing = [
         {"layer": "structure", "level": "hard", "name": "kw", "passed": False, "dimension": "correctness", "score": None}

@@ -265,6 +265,20 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _format_compare_tools(tools: Any) -> str:
+    if not isinstance(tools, list) or not tools:
+        return "无工具调用"
+    parts = []
+    for call in tools:
+        if not isinstance(call, Mapping):
+            continue
+        name = str(call.get("name") or "tool")
+        tool_input = str(call.get("input") or "")
+        suffix = "" if call.get("ok", True) else "（失败）"
+        parts.append(f"{name}({tool_input}){suffix}" if tool_input else f"{name}{suffix}")
+    return " → ".join(parts) or "无工具调用"
+
+
 def render_compare(comparison: Mapping[str, Any]) -> str:
     lines = [
         f"# Comparison: {comparison.get('baseline_run_id')} → {comparison.get('candidate_run_id')}",
@@ -344,5 +358,43 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
         lines.append("")
     if not has_reason:
         lines.append("- 无变化")
+    case_diffs = comparison.get("case_diffs") or []
+    if case_diffs:
+        lines += ["", "## 用例差异详情", ""]
+        direction_label = {"regressed": "变差", "improved": "变好", "changed": "有变化"}
+        for diff in case_diffs:
+            case_id = diff.get("case_id", "?")
+            label = direction_label.get(str(diff.get("direction")), str(diff.get("direction")))
+            before_state = "通过" if diff.get("hard_pass_before") else "未通过"
+            after_state = "通过" if diff.get("hard_pass_after") else "未通过"
+            lines += [
+                f"### `{case_id}`（{label}）",
+                "",
+                f"- 结果：{before_state} → {after_state}",
+            ]
+            if diff.get("fixed_checks"):
+                lines.append("- 修复检查：" + ", ".join(map(str, diff["fixed_checks"])))
+            if diff.get("new_failed_checks"):
+                lines.append("- 新增失败检查：" + ", ".join(map(str, diff["new_failed_checks"])))
+            if diff.get("output_changed"):
+                diff_lines = diff.get("output_diff") or []
+                if not diff_lines:
+                    diff_lines = [
+                        f"- {diff.get('baseline_output', '')}",
+                        f"+ {diff.get('candidate_output', '')}",
+                    ]
+                lines += ["", "输出差异：", "", "```diff", *map(str, diff_lines), "```"]
+            else:
+                lines.append("- 输出：未变化")
+            if diff.get("tools_changed"):
+                lines.append(
+                    "- 基线工具：" + _format_compare_tools(diff.get("baseline_tools"))
+                )
+                lines.append(
+                    "- 候选工具：" + _format_compare_tools(diff.get("candidate_tools"))
+                )
+            else:
+                lines.append("- 工具调用：未变化")
+            lines.append("")
     lines.append("")
     return "\n".join(lines)
