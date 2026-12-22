@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .html_report import render_html
+from .otel import write_otlp_export
 
 
 def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -42,6 +43,7 @@ def write_run_artifacts(document: Mapping[str, Any], output_dir: str | Path) -> 
     results_path = out / "results.json"
     report_path = out / "report.md"
     html_path = out / "report.html"
+    otlp_path = out / "traces.otlp.json"
     review_queue_path = out / "review_queue.jsonl"
     results_path.write_text(
         json.dumps(document, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
@@ -53,10 +55,12 @@ def write_run_artifacts(document: Mapping[str, Any], output_dir: str | Path) -> 
         "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in review_rows),
         encoding="utf-8",
     )
+    write_otlp_export(document, otlp_path)
     return {
         "results": results_path,
         "report": report_path,
         "html": html_path,
+        "otlp": otlp_path,
         "review_queue": review_queue_path,
     }
 
