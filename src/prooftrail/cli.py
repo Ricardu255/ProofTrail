@@ -20,7 +20,7 @@ from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
 from .review import render_review_stats, summarize_reviews
 from .store import ResultStore
-from .webui import create_server
+from .webui import create_app
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -493,26 +493,23 @@ def _cmd_report(args: argparse.Namespace) -> int:
 
 def _cmd_serve(args: argparse.Namespace) -> int:
     try:
-        server = create_server(
-            args.host,
-            args.port,
-            output_dir=args.output,
-            db_path=args.db,
-        )
-    except OSError as error:
+        import uvicorn
+    except ImportError as error:
         print(f"serve error: {error}", file=sys.stderr)
         return 2
-    url = f"http://{args.host}:{server.server_port}/"
+    app = create_app(output_dir=args.output, db_path=args.db)
+    url = f"http://{args.host}:{args.port}/"
     print(f"ProofTrail UI: {url}")
     print("按 Ctrl+C 停止服务")
     if not args.no_open:
         webbrowser.open(url)
     try:
-        server.serve_forever()
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
     except KeyboardInterrupt:
         pass
-    finally:
-        server.server_close()
+    except OSError as error:
+        print(f"serve error: {error}", file=sys.stderr)
+        return 2
     return 0
 
 

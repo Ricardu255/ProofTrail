@@ -1,55 +1,39 @@
 import json
-import threading
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from prooftrail.webui import create_server, render_ui, run_ui_evaluation
+from prooftrail.webui import create_app, render_ui, run_ui_evaluation
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def ui_server(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch):
     monkeypatch.chdir(ROOT)
-    server = create_server(
-        "127.0.0.1",
-        0,
+    app = create_app(
         output_dir=tmp_path / "ui",
         db_path=tmp_path / "eval.db",
     )
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _get(test_client, url: str) -> tuple[int, bytes]:
+    response = test_client.get(url)
+    return response.status_code, response.content
+
+
+def _post_json(test_client, url: str, payload: object) -> tuple[int, dict]:
+    response = test_client.post(url, json=payload)
     try:
-        yield server, f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-
-
-def _get(url: str) -> tuple[int, bytes]:
-    try:
-        with urllib.request.urlopen(url, timeout=10) as response:
-            return response.status, response.read()
-    except urllib.error.HTTPError as error:
-        return error.code, error.read()
-
-
-def _post_json(url: str, payload: object) -> tuple[int, dict]:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read().decode("utf-8"))
+        body = response.json()
+    except Exception:
+        body = {"raw": response.text}
+    if isinstance(body, dict) and "detail" in body and "ok" not in body:
+        body = {"ok": False, "error": str(body["detail"])}
+    return response.status_code, body
 
 
 def test_render_ui_has_unified_form_and_tool_controls():
@@ -78,12 +62,11 @@ def test_render_ui_has_unified_form_and_tool_controls():
     assert "三步完成" not in html
 
 
-def test_ui_index_and_static_report(ui_server):
-    _server, base = ui_server
-    status, body = _get(base + "/")
+def test_ui_index_and_static_report(client):
+    status, body = _get(client, "/")
     assert status == 200
     assert "Agent 评测" in body.decode("utf-8")
-    demo_status, demo_body = _get(base + "/demo-report.html")
+    demo_status, demo_body = _get(client, "/demo-report.html")
     assert demo_status == 200
     demo_html = demo_body.decode("utf-8")
     assert "评测结果总览" in demo_html
@@ -91,10 +74,8 @@ def test_ui_index_and_static_report(ui_server):
     assert 'href="/"' in demo_html
 
 
-def test_ui_api_run_and_report_serving(ui_server):
-    _server, base = ui_server
-    status, data = _post_json(
-        base + "/api/run",
+def test_ui_api_run_and_report_serving(client):
+    status, data = _post_json(client, "/api/run",
         {
             "agent": "examples/agents/simple_agent.py:respond",
             "tasks": [
@@ -112,21 +93,19 @@ def test_ui_api_run_and_report_serving(ui_server):
     assert data["failed_cases"][0]["case_id"] == "ui-002"
     assert data["summary"]["task_success_rate"] == 0.5
 
-    report_status, report_body = _get(base + data["report_url"])
+    report_status, report_body = _get(client, data["report_url"])
     assert report_status == 200
     report = report_body.decode("utf-8")
     assert "评测结果总览" in report
     assert "ui-002" in report
 
-    results_status, results_body = _get(base + data["results_url"])
+    results_status, results_body = _get(client, data["results_url"])
     assert results_status == 200
     assert json.loads(results_body)["status"] == "failed"
 
 
-def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
-    _server, base = ui_server
-    status, data = _post_json(
-        base + "/api/run",
+def test_ui_api_tool_demo_agent_reports_tool_calls(client):
+    status, data = _post_json(client, "/api/run",
         {
             "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
             "tasks": [
@@ -152,8 +131,7 @@ def test_ui_api_tool_demo_agent_reports_tool_calls(ui_server):
     assert data["cases"][1]["tool_calls"] == []
 
 
-def test_ui_api_tool_behavior_passes_and_fails(ui_server):
-    _server, base = ui_server
+def test_ui_api_tool_behavior_passes_and_fails(client):
     tool_behavior = {
         "required_tools": ["read_file", "search_knowledge_base"],
         "forbidden_tools": ["delete_all"],
@@ -166,8 +144,7 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
         "max_tool_calls": 3,
         "no_tool_errors": True,
     }
-    status, data = _post_json(
-        base + "/api/run",
+    status, data = _post_json(client, "/api/run",
         {
             "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
             "tasks": [
@@ -201,8 +178,7 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
     assert all_checks["tool_sequence"] is True
     assert all_checks["final_output"] is True
 
-    status, failed = _post_json(
-        base + "/api/run",
+    status, failed = _post_json(client, "/api/run",
         {
             "agent": "examples/agents/tool_demo_agent.py:search_then_answer",
             "tasks": [
@@ -221,19 +197,18 @@ def test_ui_api_tool_behavior_passes_and_fails(ui_server):
     assert failed["failed_cases"][0]["case_id"] == "ui-001"
 
 
-def test_ui_api_compares_with_previous_version_and_explains(ui_server):
-    _server, base = ui_server
+def test_ui_api_compares_with_previous_version_and_explains(client):
     payload = {
         "agent": "examples/agents/simple_agent.py:respond",
         "tasks": [{"input": "2025 年 Q4 营收是多少？", "expect": "200万"}],
     }
-    status, first = _post_json(base + "/api/run", payload)
+    status, first = _post_json(client, "/api/run", payload)
     assert status == 200 and first["status"] == "failed"
     assert first["previous_run_id"] is None
     assert first["comparison"] is None
 
     payload["agent"] = "examples/agents/tool_demo_agent.py:search_then_answer"
-    status, second = _post_json(base + "/api/run", payload)
+    status, second = _post_json(client, "/api/run", payload)
     assert status == 200 and second["status"] == "passed"
     assert second["previous_run_id"] == first["run_id"]
     comparison = second["comparison"]
@@ -271,12 +246,10 @@ def test_ui_api_compares_with_previous_version_and_explains(ui_server):
     assert any(r["type"] == "metric" for r in regressed)
 
 
-def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
-    _server, base = ui_server
+def test_ui_api_with_steps_agent_and_policy(client, tmp_path):
     policy = tmp_path / "policy.json"
     policy.write_text(json.dumps({"min_cases": 1}), encoding="utf-8")
-    status, data = _post_json(
-        base + "/api/run",
+    status, data = _post_json(client, "/api/run",
         {
             "agent": "examples/agents/simple_agent.py:respond_with_steps",
             "tasks": [{"input": "介绍一下你自己", "expect": "助手"}],
@@ -290,25 +263,22 @@ def test_ui_api_with_steps_agent_and_policy(ui_server, tmp_path):
     assert [s["name"] for s in data["cases"][0]["steps"]] == ["plan", "answer"]
 
 
-def test_ui_api_validation_errors_and_path_traversal(ui_server, tmp_path):
-    _server, base = ui_server
-    status, data = _post_json(base + "/api/run", {"agent": "x.py:f", "tasks": []})
+def test_ui_api_validation_errors_and_path_traversal(client, tmp_path):
+    status, data = _post_json(client, "/api/run", {"agent": "x.py:f", "tasks": []})
     assert status == 400 and not data["ok"] and "task" in data["error"]
 
-    status, data = _post_json(
-        base + "/api/run", {"agent": "missing.py:f", "tasks": ["hello | hi"]}
+    status, data = _post_json(client, "/api/run", {"agent": "missing.py:f", "tasks": ["hello | hi"]}
     )
     assert status == 400 and "not found" in data["error"].lower()
 
-    status, data = _post_json(
-        base + "/api/run",
+    status, data = _post_json(client, "/api/run",
         {"agent": "examples/agents/simple_agent.py:respond", "tasks": ["x"], "workers": 0},
     )
     assert status == 400 and "workers" in data["error"]
 
-    assert _post_json(base + "/api/unknown", {})[0] == 404
-    assert _get(base + "/runs/../eval.db")[0] == 404
-    assert _get(base + "/runs/no-such/report.html")[0] == 404
+    assert _post_json(client, "/api/unknown", {})[0] == 404
+    assert _get(client, "/runs/../eval.db")[0] == 404
+    assert _get(client, "/runs/no-such/report.html")[0] == 404
 
 
 def test_run_ui_evaluation_directly_rejects_bad_payload(tmp_path):
@@ -320,3 +290,14 @@ def test_run_ui_evaluation_directly_rejects_bad_payload(tmp_path):
             output_dir=tmp_path / "o",
             db_path=tmp_path / "d.db",
         )
+
+
+def test_fastapi_health_and_openapi(client):
+    status, body = _get(client, "/api/health")
+    assert status == 200
+    assert json.loads(body)["ok"] is True
+    status, body = _get(client, "/openapi.json")
+    assert status == 200
+    schema = json.loads(body)
+    assert "/api/run" in schema["paths"]
+    assert "RunRequest" in schema["components"]["schemas"]

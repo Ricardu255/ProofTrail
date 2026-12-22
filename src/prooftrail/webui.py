@@ -6,11 +6,15 @@ import json
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
 
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from pydantic import BaseModel
+
+from ._version import __version__
 from .adapters.simple import load_simple_agent
 from .datasets import load_adapter
 from .engine import EvaluationEngine
@@ -58,96 +62,19 @@ def render_ui() -> str:
     return UI_HTML
 
 
-class UIServer(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(
-        self,
-        server_address: tuple[str, int],
-        *,
-        output_dir: Path,
-        db_path: Path,
-    ):
-        self.output_dir = Path(output_dir).resolve()
-        self.db_path = Path(db_path).resolve()
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        super().__init__(server_address, UIHandler)
+class TaskModel(BaseModel):
+    input: str
+    expect: str = ""
+    tool_behavior: dict[str, Any] | None = None
 
 
-class UIHandler(BaseHTTPRequestHandler):
-    server: UIServer
-
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        return
-
-    def _send_bytes(self, code: int, body: bytes, content_type: str) -> None:
-        self.send_response(code)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_json(self, code: int, payload: Mapping[str, Any]) -> None:
-        self._send_bytes(
-            code,
-            json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8"),
-            "application/json; charset=utf-8",
-        )
-
-    def do_GET(self) -> None:  # noqa: N802
-        path = unquote(urlparse(self.path).path)
-        if path in ("/", "/index.html"):
-            self._send_bytes(200, render_ui().encode("utf-8"), "text/html; charset=utf-8")
-            return
-        if path == "/demo-report.html":
-            demo = _find_demo_report()
-            if demo is None:
-                self._send_bytes(404, b"not found", "text/plain; charset=utf-8")
-                return
-            page = demo.read_text(encoding="utf-8")
-            page = _inject_back_to_ui(page)
-            self._send_bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
-            return
-        if path.startswith("/runs/"):
-            resolved = _resolve_artifact(self.server.output_dir, path[len("/runs/") :])
-            if resolved is None:
-                self._send_bytes(404, b"not found", "text/plain; charset=utf-8")
-                return
-            candidate, content_type = resolved
-            self._send_bytes(200, candidate.read_bytes(), content_type)
-            return
-        self._send_bytes(404, b"not found", "text/plain; charset=utf-8")
-
-    def do_POST(self) -> None:  # noqa: N802
-        if urlparse(self.path).path != "/api/run":
-            self._send_json(404, {"ok": False, "error": "not found"})
-            return
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = 0
-        if length <= 0:
-            self._send_json(400, {"ok": False, "error": "empty request body"})
-            return
-        if length > 1_000_000:
-            self._send_json(413, {"ok": False, "error": "request body too large"})
-            return
-        try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(payload, Mapping):
-                raise ValueError("request body must be a JSON object")
-            result = run_ui_evaluation(
-                payload, output_dir=self.server.output_dir, db_path=self.server.db_path
-            )
-        except (ValueError, FileNotFoundError, TypeError) as error:
-            self._send_json(400, {"ok": False, "error": str(error)})
-            return
-        except Exception as error:  # keep server alive; surface the failure in the UI
-            self._send_json(500, {"ok": False, "error": f"{type(error).__name__}: {error}"})
-            return
-        self._send_json(200, result)
+class RunRequest(BaseModel):
+    agent: str
+    tasks: list[TaskModel | str]
+    workers: int = 1
+    retries: int = 0
+    timeout: float = 30.0
+    policy: str = ""
 
 
 def _resolve_artifact(base: Path, relative: str) -> tuple[Path, str] | None:
@@ -161,14 +88,69 @@ def _resolve_artifact(base: Path, relative: str) -> tuple[Path, str] | None:
     return candidate, _CONTENT_TYPES.get(candidate.suffix.lower(), "application/octet-stream")
 
 
-def create_server(
-    host: str = "127.0.0.1",
-    port: int = 8787,
+def create_app(
     *,
     output_dir: str | Path = ".prooftrail/ui",
     db_path: str | Path = ".prooftrail/evaluation.db",
-) -> UIServer:
-    return UIServer((host, port), output_dir=Path(output_dir), db_path=Path(db_path))
+) -> FastAPI:
+    out = Path(output_dir).resolve()
+    db = Path(db_path).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    app = FastAPI(
+        title="ProofTrail API",
+        version=__version__,
+        description="Local agent evaluation API (evaluation runs, artifacts and comparison).",
+    )
+    app.state.output_dir = out
+    app.state.db_path = db
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": str(exc)},
+        )
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> HTMLResponse:
+        return HTMLResponse(content=render_ui())
+
+    @app.get("/demo-report.html", response_class=HTMLResponse)
+    def demo_report() -> HTMLResponse:
+        demo = _find_demo_report()
+        if demo is None:
+            raise HTTPException(status_code=404, detail="not found")
+        return HTMLResponse(content=_inject_back_to_ui(demo.read_text(encoding="utf-8")))
+
+    @app.get("/runs/{file_path:path}")
+    def run_artifact(file_path: str) -> Response:
+        resolved = _resolve_artifact(out, file_path)
+        if resolved is None:
+            raise HTTPException(status_code=404, detail="not found")
+        candidate, content_type = resolved
+        return Response(content=candidate.read_bytes(), media_type=content_type)
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"ok": True, "version": __version__}
+
+    @app.post("/api/run")
+    def api_run(payload: RunRequest) -> Any:
+        try:
+            result = run_ui_evaluation(
+                payload.model_dump(), output_dir=out, db_path=db
+            )
+        except (ValueError, FileNotFoundError, TypeError) as error:
+            return JSONResponse(status_code=400, content={"ok": False, "error": str(error)})
+        except Exception as error:  # surface adapter/API failures to the UI
+            return JSONResponse(
+                status_code=500,
+                content={"ok": False, "error": f"{type(error).__name__}: {error}"},
+            )
+        return result
+
+    return app
 
 
 def run_ui_evaluation(
