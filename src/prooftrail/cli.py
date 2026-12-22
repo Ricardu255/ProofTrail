@@ -13,6 +13,7 @@ from typing import Any
 from .adapters.simple import load_simple_agent
 from .datasets import load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
+from .interop import export_interop_jsonl
 from .llm import OpenAICompatibleClient
 from .metrics import compare_documents
 from .models import EvalCase
@@ -114,6 +115,15 @@ def _build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run-id", required=True)
     export.add_argument("--kind", required=True, choices=("regression", "few_shot"))
     export.add_argument("--output", type=Path, required=True)
+
+    export_eval = commands.add_parser(
+        "export-eval", help="export results.json as Ragas or DeepEval compatible JSONL"
+    )
+    export_eval.add_argument("--results", type=Path, required=True)
+    export_eval.add_argument(
+        "--format", dest="interop_format", required=True, choices=("ragas", "deepeval")
+    )
+    export_eval.add_argument("--output", type=Path, required=True)
 
     validate = commands.add_parser("validate", help="validate a case file before running")
     validate.add_argument("--cases", type=Path, required=True)
@@ -419,6 +429,14 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_export_eval(args: argparse.Namespace) -> int:
+    document = json.loads(args.results.read_text(encoding="utf-8"))
+    path = export_interop_jsonl(document, args.interop_format, args.output)
+    count = len(document.get("results") or [])
+    print(f"exported {count} {args.interop_format} sample(s) -> {path}")
+    return 0
+
+
 def _cmd_validate(args: argparse.Namespace) -> int:
     try:
         cases = load_cases(args.cases, args.suite)
@@ -528,6 +546,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_review(args)
     if args.command == "export":
         return _cmd_export(args)
+    if args.command == "export-eval":
+        return _cmd_export_eval(args)
     if args.command == "validate":
         return _cmd_validate(args)
     if args.command == "review-stats":

@@ -672,3 +672,43 @@ def test_cli_review_stats(tmp_path, capsys):
     assert (
         main(["review-stats", "--db", str(db), "--run-id", "missing"]) == 2
     )
+
+
+def test_cli_export_eval_ragas_and_deepeval(tmp_path):
+    assert main(_run_args(tmp_path, "export-eval-run")) == 0
+    results = tmp_path / "runs" / "export-eval-run" / "results.json"
+    ragas_out = tmp_path / "ragas.jsonl"
+    assert main(
+        [
+            "export-eval",
+            "--results",
+            str(results),
+            "--format",
+            "ragas",
+            "--output",
+            str(ragas_out),
+        ]
+    ) == 0
+    ragas_rows = [json.loads(line) for line in ragas_out.read_text(encoding="utf-8").splitlines()]
+    assert len(ragas_rows) == 9
+    assert "user_input" in ragas_rows[0] and "response" in ragas_rows[0]
+
+    deepeval_out = tmp_path / "deepeval.jsonl"
+    assert main(
+        [
+            "export-eval",
+            "--results",
+            str(results),
+            "--format",
+            "deepeval",
+            "--output",
+            str(deepeval_out),
+        ]
+    ) == 0
+    deepeval_rows = [
+        json.loads(line) for line in deepeval_out.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(deepeval_rows) == 9
+    assert {"input", "actual_output", "expected_output", "retrieval_context"} <= set(
+        deepeval_rows[0]
+    )
