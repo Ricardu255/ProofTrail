@@ -170,6 +170,8 @@ def test_resume_reuses_completed_cases_and_validates_identity(store):
     no_identity = EvaluationEngine(adapter, store)
     with pytest.raises(ValueError, match="requires a stable run_identity"):
         no_identity.run_suite([a], suite="s", run_id="r1", resume=True)
+    with pytest.raises(ValueError, match="explicit run_id"):
+        engine.run_suite([a], suite="s", resume=True)
 
 
 def test_release_stops_at_first_failing_stage(store):

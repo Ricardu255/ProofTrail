@@ -119,6 +119,12 @@ def _print_run_brief(document: dict[str, Any], artifacts: dict[str, Path]) -> No
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
+    if args.resume and not args.run_id:
+        print("error: --resume requires --run-id", file=sys.stderr)
+        return 2
+    if args.resume and not args.run_identity:
+        print("error: --resume requires --run-identity", file=sys.stderr)
+        return 2
     cases = load_cases(args.cases, args.suite)
     suite = args.suite or cases[0].suite
     store = ResultStore(args.db)

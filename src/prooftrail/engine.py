@@ -103,6 +103,8 @@ class EvaluationEngine:
         resume: bool = False,
     ) -> dict[str, Any]:
         manifest = case_manifest(cases)
+        if resume and not run_id:
+            raise ValueError("resume requires an explicit run_id")
         if resume and not self.run_identity:
             raise ValueError("resume requires a stable run_identity for adapter and target")
         run_id = run_id or f"{suite}-{uuid.uuid4().hex[:12]}"

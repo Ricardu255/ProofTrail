@@ -205,6 +205,13 @@ def test_cli_gate_command(tmp_path):
     )
 
 
+def test_cli_resume_requires_explicit_run_id_and_identity(tmp_path, capsys):
+    assert main(_run_args(tmp_path) + ["--resume"]) == 2
+    assert "--resume requires --run-id" in capsys.readouterr().err
+    assert main(_run_args(tmp_path) + ["--resume", "--run-id", "r1"]) == 2
+    assert "--resume requires --run-identity" in capsys.readouterr().err
+
+
 def test_cli_review_and_export(tmp_path):
     failing_path = tmp_path / "failing.jsonl"
     failing_path.write_text(
