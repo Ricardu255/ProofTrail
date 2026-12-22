@@ -108,6 +108,29 @@ def _event_tokens(event: Mapping[str, Any]) -> tuple[int, int]:
     return prompt, completion
 
 
+def _record_trials(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Per-trial metrics, falling back to the primary trace for legacy records."""
+    trials = record.get("trial_metrics")
+    if isinstance(trials, list) and trials:
+        return [trial for trial in trials if isinstance(trial, Mapping)]
+    trace = record.get("trace") or {}
+    events = trace.get("events", [])
+    prompt_tokens = 0
+    completion_tokens = 0
+    for event in events:
+        prompt, completion = _event_tokens(event)
+        prompt_tokens += prompt
+        completion_tokens += completion
+    return [
+        {
+            "tokens_input": prompt_tokens,
+            "tokens_output": completion_tokens,
+            "event_latency_ms": sum(float(e.get("duration_ms", 0.0)) for e in events),
+            "wall_ms": float(record.get("wall_ms", 0.0)),
+        }
+    ]
+
+
 def summarize_records(
     records: Sequence[Mapping[str, Any]],
     pricing: Mapping[str, Any] | None = None,
@@ -167,12 +190,11 @@ def summarize_records(
         trace = record.get("trace") or {}
         events = trace.get("events", [])
         aggregate_events += len(events)
-        event_latencies.append(sum(float(event.get("duration_ms", 0.0)) for event in events))
-        wall_latencies.append(float(record.get("wall_ms", 0.0)))
-        for event in events:
-            prompt, completion = _event_tokens(event)
-            input_tokens += prompt
-            output_tokens += completion
+        for trial in _record_trials(record):
+            event_latencies.append(float(trial.get("event_latency_ms", 0.0) or 0.0))
+            wall_latencies.append(float(trial.get("wall_ms", 0.0) or 0.0))
+            input_tokens += int(trial.get("tokens_input", 0) or 0)
+            output_tokens += int(trial.get("tokens_output", 0) or 0)
         calls = _iter_tool_calls(trace)
         total_tool_calls += len(calls)
         failed_tool_calls += sum(1 for call in calls if not _event_succeeded(call))
@@ -274,6 +296,7 @@ def summarize_records(
         },
         "reliability": {
             "max_trials": max_trials,
+            "trials_total": sum(len(_record_trials(record)) for record in records),
             "trial_agreement_rate": agreement,
             "output_consistency": (
                 _aggregate(consistency_entries) if consistency_entries else None
@@ -293,11 +316,11 @@ def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     latencies = []
     tokens = 0
     for record in records:
-        trace = record.get("trace") or {}
-        latencies.append(sum(float(e.get("duration_ms", 0.0)) for e in trace.get("events", [])))
-        for event in trace.get("events", []):
-            prompt, completion = _event_tokens(event)
-            tokens += prompt + completion
+        for trial in _record_trials(record):
+            latencies.append(float(trial.get("event_latency_ms", 0.0) or 0.0))
+            tokens += int(trial.get("tokens_input", 0) or 0) + int(
+                trial.get("tokens_output", 0) or 0
+            )
     return {
         "cases": total,
         "hard_passes": passes,

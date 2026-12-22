@@ -190,8 +190,8 @@ ADAPTER = ProjectAdapter(
 | 多次采样 | `pass@k` / `pass_all_at_k`（即 pass^k） | 基于每个 case 的 `metadata.trials` 采用无偏估计；`pass@1` 即平均单次成功率 |
 | 工具调用 | `tools.total_calls`、`avg_calls_per_case`、`error_rate`、`sequence_match` | 工具次数/错误率；声明 `expected_tool_calls` 的序列精确匹配率 |
 | 行为合规 | 维度 `tool_use` / `efficiency` / `reliability` / `grounding` 等 | 必调/禁调/顺序/最大次数/无错误、步骤/重试/延迟预算、模块错误、关键内容 |
-| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | wall-clock 由引擎测量；事件延迟来自 Trace |
-| 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 通过 `--pricing pricing.json` 配置每百万 token 单价 |
+| 延迟 | agent 事件延迟与 wall-clock 延迟的 mean / P50 / P95 | 按 trial 采样（多 trial 时包含每次执行）；wall-clock 由引擎测量 |
+| 成本 | `tokens`（input/output/total/avg）与估算 `cost` | 汇总所有 trial 的实际 token 用量；通过 `--pricing pricing.json` 配置每百万 token 单价 |
 | 一致性 | `trial_agreement_rate`、`output_consistency` | 多 trial 成功率是否一致、最终输出/工具序列是否一致 |
 | LLM-as-judge（建议） | `answer_relevance`、`reference_correctness`、`groundedness` | opt-in（`metadata.semantic_evaluators` + `--use-llm`），支持多采样多数投票，写入 `llm_review`，**不影响门禁** |
 | 分场景 | `scenarios.*` | 每个 scenario 的样本数、通过率、CI、P95 延迟、平均 token |

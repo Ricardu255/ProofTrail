@@ -1,6 +1,6 @@
 {
   "framework_version": "0.1.0",
-  "generated_at": "2026-12-22T08:52:20.517966+00:00",
+  "generated_at": "2026-12-22T09:03:01.201502+00:00",
   "python": "3.12.10",
   "platform": "Windows-11-10.0.26300-SP0",
   "command": "python scripts/verify_evidence.py --output evidence/verified-results.json",
@@ -86,8 +86,8 @@
         "permanent_failures_recorded": 2,
         "max_active": 8,
         "workers": 8,
-        "elapsed_seconds": 0.064,
-        "throughput_cases_per_second": 1866.7
+        "elapsed_seconds": 0.074,
+        "throughput_cases_per_second": 1617.5
       }
     },
     {
@@ -152,7 +152,7 @@
           "case_id": "c1",
           "decision": "confirmed_badcase",
           "conclusion": "adapter returned bad answer",
-          "reviewed_at": "2026-12-22T08:52:18.645258+00:00"
+          "reviewed_at": "2026-12-22T09:02:59.340085+00:00"
         }
       }
     },
@@ -161,7 +161,7 @@
       "passed": true,
       "details": {
         "returncode": 0,
-        "summary": "89 passed in 1.40s"
+        "summary": "91 passed in 1.41s"
       }
     }
   ]

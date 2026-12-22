@@ -271,7 +271,12 @@ class EvaluationEngine:
             trials = case.metadata.get("trials", 1)
             if type(trials) is not int or trials < 1:
                 raise ValueError(f"case {case.case_id}: metadata.trials must be a positive integer")
-            traces = [self._collect_trace(case, run_id, source) for _ in range(trials)]
+            traces: list[NormalizedTrace] = []
+            trial_wall_ms: list[float] = []
+            for _ in range(trials):
+                trial_started = time.perf_counter()
+                traces.append(self._collect_trace(case, run_id, source))
+                trial_wall_ms.append((time.perf_counter() - trial_started) * 1000)
             per_trial_checks = [self._checks(case, trace) for trace in traces]
             checks = list(per_trial_checks[0])
             if len(traces) > 1:
@@ -307,6 +312,7 @@ class EvaluationEngine:
                 checks=checks,
                 trial_hard_passes=trial_hard_passes,
                 wall_ms=(time.perf_counter() - started) * 1000,
+                trial_wall_ms=tuple(trial_wall_ms),
                 llm_review=llm_review,
             )
         except Exception as error:

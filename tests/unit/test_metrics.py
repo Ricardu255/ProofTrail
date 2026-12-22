@@ -153,6 +153,31 @@ def test_summarize_pass_at_k_and_consistency():
     assert summary["reliability"]["output_consistency"]["pass_rate"] == 1.0
 
 
+def test_summarize_uses_per_trial_metrics_for_tokens_and_latency():
+    record = _record("c1", True, trials=[True, True])
+    record["trial_metrics"] = [
+        {"tokens_input": 100, "tokens_output": 50, "event_latency_ms": 100.0, "wall_ms": 10.0},
+        {"tokens_input": 200, "tokens_output": 100, "event_latency_ms": 300.0, "wall_ms": 20.0},
+    ]
+    summary = summarize_records(
+        [record], pricing={"input_per_1m": 10.0, "output_per_1m": 20.0}
+    )
+    assert summary["tokens"]["input"] == 300
+    assert summary["tokens"]["output"] == 150
+    assert summary["tokens"]["total"] == 450
+    assert summary["cost"]["total"] == pytest.approx((300 * 10 + 150 * 20) / 1_000_000)
+    agent = summary["latency"]["agent"]
+    assert agent["mean_ms"] == 200.0
+    assert agent["p50_ms"] == 200.0
+    assert agent["p95_ms"] == 290.0
+    wall = summary["latency"]["wall"]
+    assert wall["mean_ms"] == 15.0
+    assert wall["p95_ms"] == 19.5
+    assert summary["reliability"]["trials_total"] == 2
+    assert summary["scenarios"]["normal"]["avg_tokens"] == 450.0
+    assert summary["scenarios"]["normal"]["p95_latency_ms"] == 290.0
+
+
 def _doc(run_id, records):
     return {"run": {"run_id": run_id}, "summary": summarize_records(records), "results": records}
 

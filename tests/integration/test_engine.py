@@ -12,6 +12,7 @@ from prooftrail import (
     ProjectAdapter,
     ResultStore,
     Rule,
+    TraceEvent,
     load_adapter,
     load_cases,
 )
@@ -247,7 +248,18 @@ def test_trials_consistency_and_pass_at_k(store):
         return {"output": f"xA-{n}" if n == 1 else "xB-2"}
 
     def read_trace(handle, case):
-        return NormalizedTrace(trace_id=case.case_id, final_output=handle["output"])
+        return NormalizedTrace(
+            trace_id=case.case_id,
+            final_output=handle["output"],
+            events=(
+                TraceEvent(
+                    module="LLM",
+                    action="answer",
+                    duration_ms=50.0,
+                    tokens={"prompt_tokens": 10, "completion_tokens": 5},
+                ),
+            ),
+        )
 
     gate = Rule(name="kw", actual="final_output", operator="contains", value="x")
     adapter = ProjectAdapter(name="trials", call_agent=call_agent, read_trace=read_trace, hard_gates=(gate,))
@@ -265,3 +277,8 @@ def test_trials_consistency_and_pass_at_k(store):
     assert summary["reliability"]["trial_agreement_rate"] == 1.0
     assert summary["reliability"]["output_consistency"]["pass_rate"] == 0.5
     assert summary["pass_at_k"][-1]["pass_at_k"] == 1.0
+    assert len(record["trial_metrics"]) == 2
+    assert summary["reliability"]["trials_total"] == 2
+    assert summary["tokens"]["input"] == 20
+    assert summary["tokens"]["output"] == 10
+    assert summary["latency"]["agent"]["mean_ms"] == 50.0

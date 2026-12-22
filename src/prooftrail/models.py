@@ -181,6 +181,7 @@ class CaseResult:
     error: str | None = None
     trial_hard_passes: tuple[bool, ...] = ()
     wall_ms: float = 0.0
+    trial_wall_ms: tuple[float, ...] = ()
     llm_review: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -198,6 +199,37 @@ class CaseResult:
         return sum(
             1 for check in self.checks if check.level in {"soft", "candidate"} and not check.passed
         )
+
+    def trial_metrics(self) -> list[dict[str, Any]]:
+        """Per-trial token/latency usage so multi-trial runs are costed accurately."""
+        rows: list[dict[str, Any]] = []
+        for index, trace in enumerate(self.traces):
+            prompt_tokens = 0
+            completion_tokens = 0
+            for event in trace.events:
+                tokens = event.tokens or {}
+                prompt_tokens += int(
+                    tokens.get("prompt_tokens", tokens.get("input_tokens", 0)) or 0
+                )
+                completion_tokens += int(
+                    tokens.get("completion_tokens", tokens.get("output_tokens", 0)) or 0
+                )
+            wall = (
+                self.trial_wall_ms[index]
+                if index < len(self.trial_wall_ms)
+                else self.wall_ms
+            )
+            rows.append(
+                {
+                    "tokens_input": prompt_tokens,
+                    "tokens_output": completion_tokens,
+                    "event_latency_ms": round(
+                        sum(float(event.duration_ms) for event in trace.events), 2
+                    ),
+                    "wall_ms": round(float(wall), 2),
+                }
+            )
+        return rows
 
     def to_record(self) -> dict[str, Any]:
         return {
@@ -220,6 +252,7 @@ class CaseResult:
             ),
             "trace": self.traces[0].as_mapping() if self.traces else None,
             "traces_count": len(self.traces),
+            "trial_metrics": self.trial_metrics(),
             "checks": to_jsonable(self.checks),
             "hard_pass": self.hard_pass,
             "soft_warning_count": self.soft_warning_count,
