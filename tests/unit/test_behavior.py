@@ -63,6 +63,9 @@ def test_behavior_rejects_malformed_constraints():
     case = EvalCase(case_id="c", metadata={"system_constraints": {"max_steps": "3"}})
     with pytest.raises(ValueError):
         behavior_checks(case, _trace(_llm()))
+    unknown = EvalCase(case_id="c", metadata={"system_constraints": {"step_limit": 3}})
+    with pytest.raises(ValueError, match="unknown system_constraints"):
+        behavior_checks(unknown, _trace(_llm()))
 
 
 def test_tool_behavior_presets():

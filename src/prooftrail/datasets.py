@@ -9,7 +9,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .models import EvalCase, ProjectAdapter, to_jsonable
+from .behavior import behavior_checks, tool_behavior_checks
+from .models import EvalCase, NormalizedTrace, ProjectAdapter, to_jsonable
+from .semantic import CRITERIA
 
 
 def load_cases(path: str | Path, suite: str | None = None) -> list[EvalCase]:
@@ -64,6 +66,30 @@ def case_manifest(cases: Sequence[EvalCase]) -> dict[str, str]:
         ).encode("utf-8")
         manifest[case.case_id] = hashlib.sha256(canonical).hexdigest()
     return manifest
+
+
+def validate_cases(cases: Sequence[EvalCase]) -> list[str]:
+    """Validate case metadata/config before running; returns human-readable errors."""
+    errors: list[str] = []
+    empty_trace = NormalizedTrace(trace_id="__validate__", final_output="")
+    for case in cases:
+        try:
+            trials = case.metadata.get("trials", 1)
+            if type(trials) is not int or trials < 1:
+                raise ValueError("metadata.trials must be a positive integer")
+            behavior_checks(case, empty_trace)
+            tool_behavior_checks(case, empty_trace)
+            criteria = case.metadata.get("semantic_evaluators") or []
+            if not isinstance(criteria, list):
+                raise ValueError("metadata.semantic_evaluators must be a list")
+            unknown = [name for name in criteria if name not in CRITERIA]
+            if unknown:
+                raise ValueError(
+                    "unknown semantic evaluator(s): " + ", ".join(sorted(map(str, unknown)))
+                )
+        except ValueError as error:
+            errors.append(str(error))
+    return errors
 
 
 def load_adapter(path: str | Path) -> ProjectAdapter:

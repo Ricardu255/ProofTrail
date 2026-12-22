@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .datasets import load_adapter, load_cases
+from .datasets import load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
 from .llm import OpenAICompatibleClient
 from .metrics import compare_documents
@@ -81,6 +81,10 @@ def _build_parser() -> argparse.ArgumentParser:
     export.add_argument("--run-id", required=True)
     export.add_argument("--kind", required=True, choices=("regression", "few_shot"))
     export.add_argument("--output", type=Path, required=True)
+
+    validate = commands.add_parser("validate", help="validate a case file before running")
+    validate.add_argument("--cases", type=Path, required=True)
+    validate.add_argument("--suite", default=None)
     return parser
 
 
@@ -288,6 +292,22 @@ def _cmd_export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_validate(args: argparse.Namespace) -> int:
+    try:
+        cases = load_cases(args.cases, args.suite)
+    except (ValueError, FileNotFoundError) as error:
+        print(f"validation error: {error}", file=sys.stderr)
+        return 2
+    errors = validate_cases(cases)
+    if errors:
+        for message in errors:
+            print(f"invalid case: {message}", file=sys.stderr)
+        return 1
+    scenarios = ", ".join(sorted({case.scenario for case in cases}))
+    print(f"OK: {len(cases)} case(s), suite={cases[0].suite}, scenarios=[{scenarios}]")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -303,6 +323,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_review(args)
     if args.command == "export":
         return _cmd_export(args)
+    if args.command == "validate":
+        return _cmd_validate(args)
     parser.print_help()
     return 2
 

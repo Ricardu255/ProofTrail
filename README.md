@@ -318,6 +318,7 @@ prooftrail run \
 | `prooftrail gate` | 按 policy 判定通过/失败 | `--results --policy [--baseline] [--output .md/.json]` |
 | `prooftrail review` | 记录人工复核结论 | `--run-id --case-id --decision --conclusion [--db]` |
 | `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |
+| `prooftrail validate` | 运行前校验测试集与 metadata 配置 | `--cases [--suite]` |
 | 公共参数 | 执行与输出 | `--db --output --workers --retries --timeout --source --use-llm --semantic-samples --pricing` |
 
 退出码：`0` 通过；`1` 运行失败 / 策略未通过 / 检测到退化；`2` 参数或策略配置错误。

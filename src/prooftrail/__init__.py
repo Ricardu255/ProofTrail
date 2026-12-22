@@ -2,7 +2,7 @@
 
 from ._version import __version__
 from .adapters.mock import make_replay_adapter
-from .datasets import case_manifest, load_adapter, load_cases
+from .datasets import case_manifest, load_adapter, load_cases, validate_cases
 from .engine import EvaluationEngine
 from .models import (
     CaseResult,
@@ -33,6 +33,7 @@ __all__ = [
     "ResultStore",
     "load_cases",
     "load_adapter",
+    "validate_cases",
     "case_manifest",
     "make_replay_adapter",
     "evaluate_semantics",

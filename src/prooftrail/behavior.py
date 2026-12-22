@@ -8,6 +8,12 @@ from typing import Any
 
 from .models import CheckResult, EvalCase, NormalizedTrace
 
+_SYSTEM_CONSTRAINT_KEYS = {
+    "max_steps",
+    "max_retries",
+    "max_latency_ms",
+    "max_consecutive_repeats",
+}
 _TOOL_BEHAVIOR_KEYS = {
     "required_tools",
     "forbidden_tools",
@@ -24,6 +30,12 @@ def behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]
         constraints = {}
     if not isinstance(constraints, Mapping):
         raise ValueError(f"case {case.case_id}: metadata.system_constraints must be an object")
+    unknown_constraints = set(constraints) - _SYSTEM_CONSTRAINT_KEYS
+    if unknown_constraints:
+        raise ValueError(
+            f"case {case.case_id}: unknown system_constraints key(s): "
+            + ", ".join(sorted(map(str, unknown_constraints)))
+        )
     events = trace.events
     checks: list[CheckResult] = []
 

@@ -209,6 +209,30 @@ def test_cli_gate_command(tmp_path):
     )
 
 
+def test_cli_validate_command(tmp_path, capsys):
+    code = main(["validate", "--cases", str(ROOT / "examples" / "cases" / "smoke.json")])
+    assert code == 0
+    assert "OK: 9 case(s), suite=smoke" in capsys.readouterr().out
+
+    invalid = tmp_path / "invalid.jsonl"
+    invalid.write_text(
+        json.dumps(
+            {
+                "id": "bad-1",
+                "input": "x",
+                "metadata": {"tool_behavior": {"required_tool": ["search"]}},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    code = main(["validate", "--cases", str(invalid)])
+    assert code == 1
+    assert "unknown tool_behavior" in capsys.readouterr().err
+
+    assert main(["validate", "--cases", str(tmp_path / "missing.json")]) == 2
+
+
 def test_cli_resume_requires_explicit_run_id_and_identity(tmp_path, capsys):
     assert main(_run_args(tmp_path) + ["--resume"]) == 2
     assert "--resume requires --run-id" in capsys.readouterr().err
