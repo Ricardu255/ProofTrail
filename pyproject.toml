@@ -14,6 +14,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.11"]
 openai = ["openai>=1.0"]
+anthropic = ["anthropic>=1.0"]
 
 [project.scripts]
 prooftrail = "prooftrail.cli:main"
