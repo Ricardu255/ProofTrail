@@ -377,6 +377,8 @@ class EvaluationEngine:
         checks.extend(behavior_checks(case, trace))
         checks.extend(tool_behavior_checks(case, trace))
         checks.extend(feedback_checks(trace))
+        if self.adapter.extra_checks is not None:
+            checks.extend(self.adapter.extra_checks(case, trace))
         return checks
 
     def _consistency_checks(self, traces: Sequence[NormalizedTrace]) -> list[CheckResult]:

@@ -54,6 +54,42 @@ def test_smoke_example_runs_end_to_end(store):
     assert doc["run"]["dataset_digest"] == manifest_digest(case_manifest(cases))
 
 
+def test_extra_checks_hook_appends_custom_checks(store):
+    from prooftrail import CheckResult
+
+    def call_agent(case, context):
+        return {"trace_id": f"{case.case_id}-{context.attempt}", "output": "hello world"}
+
+    def read_trace(handle, case):
+        return NormalizedTrace(trace_id=handle["trace_id"], final_output=handle["output"])
+
+    def custom(case, trace):
+        return [
+            CheckResult(
+                layer="outcome",
+                level="hard",
+                name="contains_world",
+                passed="world" in str(trace.final_output),
+                actual=trace.final_output,
+                expected="world",
+                message="custom outcome check",
+                dimension="correctness",
+            )
+        ]
+
+    adapter = ProjectAdapter(
+        name="custom", call_agent=call_agent, read_trace=read_trace, extra_checks=custom
+    )
+    doc = EvaluationEngine(adapter, store).run_suite([EvalCase(case_id="c1")], suite="s")
+    record = doc["results"][0]
+    assert record["hard_pass"] is True
+    checks = {c["name"]: c for c in record["checks"]}
+    assert checks["contains_world"]["layer"] == "outcome"
+    assert checks["contains_world"]["passed"] is True
+    with pytest.raises(TypeError):
+        ProjectAdapter(name="bad", call_agent=call_agent, read_trace=read_trace, extra_checks="x")
+
+
 def test_duplicate_trace_ids_fail_the_run(store):
     def call_agent(case, context):
         return {"trace_id": "same-id", "output": case.case_id}

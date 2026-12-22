@@ -287,6 +287,7 @@ class ProjectAdapter:
     hard_gates: tuple[Rule, ...] = ()
     soft_quality: tuple[Rule, ...] = ()
     max_concurrency: int | None = None
+    extra_checks: Any = None  # optional Callable[[EvalCase, NormalizedTrace], list[CheckResult]]
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -295,3 +296,5 @@ class ProjectAdapter:
             raise ValueError("max_concurrency must be positive")
         if not callable(self.call_agent) or not callable(self.read_trace):
             raise TypeError("call_agent and read_trace must be callable")
+        if self.extra_checks is not None and not callable(self.extra_checks):
+            raise TypeError("extra_checks must be callable")
