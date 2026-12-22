@@ -16,6 +16,7 @@ from .models import (
 )
 from .openai_trace import load_openai_traces, normalize_openai_spans
 from .policy import evaluate_policy
+from .review import summarize_reviews
 from .semantic import diagnose_failure, evaluate_semantics
 from .store import ResultStore
 
@@ -39,6 +40,7 @@ __all__ = [
     "evaluate_semantics",
     "diagnose_failure",
     "evaluate_policy",
+    "summarize_reviews",
     "load_openai_traces",
     "normalize_openai_spans",
 ]

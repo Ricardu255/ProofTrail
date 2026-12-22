@@ -320,6 +320,7 @@ prooftrail run \
 | `prooftrail review` | 记录人工复核结论 | `--run-id --case-id --decision --conclusion [--db]` |
 | `prooftrail export` | 导出 regression / few-shot 候选 | `--run-id --kind regression\|few_shot --output [--db]` |
 | `prooftrail validate` | 运行前校验测试集与 metadata 配置 | `--cases [--suite]` |
+| `prooftrail review-stats` | 人工复核与自动结论的一致率/混淆统计 | `--run-id [--output .json] [--db]` |
 | 公共参数 | 执行与输出 | `--db --output --workers --retries --timeout --source --use-llm --semantic-samples --pricing` |
 
 退出码：`0` 通过；`1` 运行失败 / 策略未通过 / 检测到退化；`2` 参数或策略配置错误。
@@ -370,6 +371,7 @@ src/prooftrail/
 ├── openai_trace.py  # OpenAI Agents SDK span JSONL → NormalizedTrace
 ├── engine.py        # 并发执行 / 重试 / 超时 / trials / 一致性 / 结果汇总
 ├── policy.py        # 策略门禁：阈值、分场景、基线回归限制
+├── review.py        # 人工复核统计：一致率、误报/漏报混淆矩阵
 ├── store.py         # SQLite WAL 持久化 + 断点恢复校验 + 人工复核记录
 ├── locking.py       # 跨平台运行互斥文件锁
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、基线对比

@@ -15,6 +15,7 @@ from .llm import OpenAICompatibleClient
 from .metrics import compare_documents
 from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
+from .review import render_review_stats, summarize_reviews
 from .store import ResultStore
 
 
@@ -85,6 +86,13 @@ def _build_parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate", help="validate a case file before running")
     validate.add_argument("--cases", type=Path, required=True)
     validate.add_argument("--suite", default=None)
+
+    review_stats = commands.add_parser(
+        "review-stats", help="summarize human review agreement for a run"
+    )
+    review_stats.add_argument("--db", type=Path, default=Path(".prooftrail/evaluation.db"))
+    review_stats.add_argument("--run-id", required=True)
+    review_stats.add_argument("--output", type=Path, help="optional JSON output path")
     return parser
 
 
@@ -308,6 +316,26 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_review_stats(args: argparse.Namespace) -> int:
+    store = ResultStore(args.db)
+    try:
+        if store.get_run(args.run_id) is None:
+            print(f"unknown run: {args.run_id}", file=sys.stderr)
+            return 2
+        records = store.list_results(args.run_id)
+        reviews = store.list_reviews(args.run_id)
+    finally:
+        store.close()
+    stats = summarize_reviews(records, reviews)
+    print(render_review_stats(args.run_id, stats))
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(stats, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -325,6 +353,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _cmd_export(args)
     if args.command == "validate":
         return _cmd_validate(args)
+    if args.command == "review-stats":
+        return _cmd_review_stats(args)
     parser.print_help()
     return 2
 

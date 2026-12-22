@@ -387,3 +387,48 @@ def test_cli_review_and_export(tmp_path):
     assert len(few_shot_rows) == 1
     assert few_shot_rows[0]["case_id"] == "chat-001"
     assert "助手" in few_shot_rows[0]["preferred_output"]
+
+
+def test_cli_review_stats(tmp_path, capsys):
+    db = tmp_path / "eval.db"
+    assert main(_run_args(tmp_path, "stats-run")) == 0
+    assert (
+        main(
+            [
+                "review",
+                "--db",
+                str(db),
+                "--run-id",
+                "stats-run",
+                "--case-id",
+                "chat-001",
+                "--decision",
+                "confirmed_good",
+                "--conclusion",
+                "accurate",
+            ]
+        )
+        == 0
+    )
+    stats_path = tmp_path / "stats.json"
+    code = main(
+        [
+            "review-stats",
+            "--db",
+            str(db),
+            "--run-id",
+            "stats-run",
+            "--output",
+            str(stats_path),
+        ]
+    )
+    assert code == 0
+    assert "Review Stats — stats-run" in capsys.readouterr().out
+    stats = json.loads(stats_path.read_text(encoding="utf-8"))
+    assert stats["reviewed_cases"] == 1
+    assert stats["unreviewed_cases"] == 8
+    assert stats["confusion"]["true_negative"] == 1
+    assert stats["agreement_rate"] == 1.0
+    assert (
+        main(["review-stats", "--db", str(db), "--run-id", "missing"]) == 2
+    )
