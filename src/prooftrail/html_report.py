@@ -37,12 +37,20 @@ body{
   font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased;
 }
 [hidden]{display:none!important}
-.topbar{background:rgba(255,255,255,.92);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
+.topbar{background:rgba(255,255,255,.94);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:10;backdrop-filter:blur(8px)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
-.topbar-inner{display:flex;align-items:center;justify-content:space-between;gap:16px;height:64px}
-.brand{font-size:19px;font-weight:700;color:var(--accent-strong)}
+.topbar-inner{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 4px}
+.brand{font-size:20px;font-weight:750;color:var(--accent-strong)}
 .topbar-note{font-size:15px;color:var(--muted)}
-main.wrap{padding:34px 24px 64px}
+.nav{display:flex;flex-wrap:wrap;gap:6px;padding-top:6px;padding-bottom:12px}
+.nav-link{font-size:16px;font-weight:600;color:var(--muted);text-decoration:none;padding:8px 14px;border-radius:10px;line-height:1.3}
+.nav-link:hover{background:var(--surface-soft);color:var(--ink)}
+.nav-link.active{background:var(--accent-soft);color:var(--accent-strong)}
+main.wrap{padding:30px 24px 64px}
+.page-head{margin:0 0 18px}
+.page-title{margin:0 0 6px;font-size:28px;line-height:1.3;font-weight:750;color:var(--ink)}
+.page-head .lead{margin:0}
+.empty-state{padding:16px 0;color:var(--muted);font-size:15.5px;margin:0}
 .hero{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;margin-bottom:22px}
 .hero h1{margin:0 0 8px;font-size:32px;line-height:1.25;font-weight:750}
 .lead{margin:0;color:var(--muted);font-size:16px}
@@ -110,7 +118,8 @@ footer{color:var(--muted);font-size:15px;padding:8px 0 0}
 @media(max-width:640px){
   .hero h1{font-size:27px}.kpi-value{font-size:28px}.panel{padding:20px 18px}
   .dim-row{grid-template-columns:110px 1fr}.dim-val{grid-column:1/-1}
-  .topbar-inner{height:56px}
+  .nav-link{padding:7px 11px;font-size:15.5px}
+  main.wrap{padding:22px 18px 48px}
 }
 @media print{body{background:#fff}.topbar{position:static}.panel,.kpi{box-shadow:none}details.case{break-inside:avoid}}
 """
@@ -343,7 +352,7 @@ def _case_card(record: Mapping[str, Any]) -> str:
 
 
 def render_html(document: Mapping[str, Any]) -> str:
-    """Render a fresh, readable, self-contained HTML dashboard for a run document."""
+    """Render a fresh, readable HTML dashboard with page navigation for a run document."""
     run = document.get("run") or {}
     summary = document.get("summary") or {}
     results = document.get("results") or []
@@ -381,6 +390,8 @@ def render_html(document: Mapping[str, Any]) -> str:
             )
             review_rows.append((case_id, scenario, detail))
 
+    status_text = "全部通过" if passed else "存在硬失败"
+    status_tone = "ok" if passed else "bad"
     parts: list[str] = [
         "<!doctype html>",
         '<html lang="zh-CN"><head><meta charset="utf-8">',
@@ -388,14 +399,20 @@ def render_html(document: Mapping[str, Any]) -> str:
         f"<title>{_esc(title)}</title><style>{_CSS}</style></head><body>",
         '<header class="topbar"><div class="wrap topbar-inner">',
         '<div class="brand">ProofTrail</div>',
-        '<div class="topbar-note">Agent 评测报告</div>',
-        "</div></header>",
+        f"<div>{_badge(status_text, status_tone)}</div>",
+        "</div>",
+        '<nav class="wrap nav" aria-label="报告导航">',
+        '<a class="nav-link" href="#overview" data-page="overview">总览</a>',
+        '<a class="nav-link" href="#cases" data-page="cases">用例明细</a>',
+        '<a class="nav-link" href="#breakdown" data-page="breakdown">维度与场景</a>',
+        '<a class="nav-link" href="#policy" data-page="policy">策略门禁</a>',
+        '<a class="nav-link" href="#semantic" data-page="semantic">语义建议</a>',
+        "</nav></header>",
         '<main class="wrap">',
     ]
 
-    # Hero
-    status_text = "全部通过" if passed else "存在硬失败"
-    status_tone = "ok" if passed else "bad"
+    # ---------------------------------------------------------------- Page: overview
+    parts.append('<section class="page" id="page-overview" data-page-section="overview">')
     parts.append(
         '<section class="hero"><div>'
         "<h1>评测结果总览</h1>"
@@ -417,11 +434,9 @@ def render_html(document: Mapping[str, Any]) -> str:
             if run.get("finished_at")
             else ""
         )
-        + "</div></div>"
-        f"<div>{_badge(status_text, status_tone)}</div></section>"
+        + "</div></div></section>"
     )
 
-    # KPI cards
     latency = summary.get("latency") or {}
     agent_latency = latency.get("agent") or {}
     tokens = summary.get("tokens") or {}
@@ -497,31 +512,6 @@ def render_html(document: Mapping[str, Any]) -> str:
         )
     parts.append("</section>")
 
-    # Policy gate
-    policy_gate = document.get("policy_gate") or {}
-    if policy_gate:
-        gate_passed = policy_gate.get("status") == "passed"
-        parts.append('<section class="panel">')
-        parts.append(
-            '<div class="panel-head"><h2>策略门禁</h2>'
-            f'<div>{_badge("通过" if gate_passed else "未通过", "ok" if gate_passed else "bad")} '
-            f'<span class="topbar-note">（{policy_gate.get("passed", 0)} / '
-            f'{policy_gate.get("total", 0)} 项符合）</span></div></div>'
-        )
-        rows = [
-            [
-                check.get("name", ""),
-                "通过" if check.get("passed") else "未通过",
-                _num(check.get("actual")),
-                check.get("expected", ""),
-            ]
-            for check in policy_gate.get("checks") or []
-        ]
-        if rows:
-            parts.append(_table(["规则", "结果", "实际值", "要求"], rows))
-        parts.append("</section>")
-
-    # Attention summary
     if failures or review_rows:
         parts.append('<section class="panel"><h2>需要关注</h2><ul class="attention-list">')
         for case_id, scenario, detail in failures:
@@ -537,9 +527,50 @@ def render_html(document: Mapping[str, Any]) -> str:
                 f"<span>{_esc(detail or '存在软告警/候选复核项')}</span></li>"
             )
         parts.append("</ul></section>")
+    else:
+        parts.append(
+            '<section class="panel"><h2>需要关注</h2>'
+            '<p class="empty-state">没有失败用例，也没有待复核告警。</p></section>'
+        )
+    parts.append("</section>")
 
-    # Dimensions (full width) + scenarios / suspected modules
+    # ---------------------------------------------------------------- Page: cases
+    fail_count = sum(1 for record in results if not record.get("hard_pass"))
+    warn_count = sum(
+        1 for record in results if int(record.get("soft_warning_count", 0) or 0) > 0
+    )
+    parts.append('<section class="page" id="page-cases" data-page-section="cases" hidden>')
+    parts.append(
+        '<div class="page-head"><h1 class="page-title">用例明细</h1>'
+        f'<p class="lead">共 {len(results)} 个用例，可按结果筛选或搜索，点击用例查看检查明细与最终输出。</p></div>'
+    )
+    parts.append(
+        '<section class="panel"><div class="panel-head">'
+        '<div class="filters">'
+        f'<button class="filter-btn" type="button" data-filter="all" aria-pressed="true">全部 {len(results)}</button>'
+        f'<button class="filter-btn" type="button" data-filter="fail" aria-pressed="false">未通过 {fail_count}</button>'
+        f'<button class="filter-btn" type="button" data-filter="warn" aria-pressed="false">有告警 {warn_count}</button>'
+        '<input id="case-search" class="search" type="search" placeholder="搜索用例 ID 或场景" aria-label="搜索用例">'
+        "</div></div>"
+    )
+    parts.append('<div class="case-list">')
+    for record in results:
+        parts.append(_case_card(record))
+    parts.append("</div>")
+    parts.append('<p id="case-empty" class="empty-note" hidden>没有匹配的用例。</p>')
+    parts.append("</section></section>")
+
+    # ---------------------------------------------------------------- Page: breakdown
+    parts.append(
+        '<section class="page" id="page-breakdown" data-page-section="breakdown" hidden>'
+    )
+    parts.append(
+        '<div class="page-head"><h1 class="page-title">维度与场景</h1>'
+        '<p class="lead">按检查维度与测试场景拆分的通过率、延迟与 Token 统计。</p></div>'
+    )
+    breakdown_has_content = False
     if dims:
+        breakdown_has_content = True
         parts.append('<section class="panel"><h2>维度表现</h2><div class="dims">')
         for name, stats in dims.items():
             rate = float(stats.get("pass_rate", 0.0))
@@ -555,6 +586,7 @@ def render_html(document: Mapping[str, Any]) -> str:
     grid: list[str] = []
     scenarios = summary.get("scenarios") or {}
     if scenarios:
+        breakdown_has_content = True
         rows = [
             [
                 name,
@@ -572,6 +604,7 @@ def render_html(document: Mapping[str, Any]) -> str:
             + "</section>"
         )
     if modules:
+        breakdown_has_content = True
         chips = "".join(
             f'<span class="module-chip">{_esc(name)} · {count}</span>'
             for name, count in modules.most_common()
@@ -581,8 +614,58 @@ def render_html(document: Mapping[str, Any]) -> str:
         parts.append('<div class="grid-2">' + "".join(grid) + "</div>")
     elif grid:
         parts.extend(grid)
+    if not breakdown_has_content:
+        parts.append(
+            '<section class="panel"><p class="empty-state">本次运行没有维度或场景统计。</p></section>'
+        )
+    parts.append("</section>")
 
-    # Semantic advisory summary
+    # ---------------------------------------------------------------- Page: policy gate
+    policy_gate = document.get("policy_gate") or {}
+    parts.append('<section class="page" id="page-policy" data-page-section="policy" hidden>')
+    parts.append(
+        '<div class="page-head"><h1 class="page-title">策略门禁</h1>'
+        '<p class="lead">按策略文件核对样本量、通过率、延迟/成本上限、分场景要求与基线回归。</p></div>'
+    )
+    if policy_gate:
+        gate_passed = policy_gate.get("status") == "passed"
+        parts.append('<section class="panel">')
+        parts.append(
+            '<div class="panel-head"><h2>门禁结果</h2>'
+            f'<div>{_badge("通过" if gate_passed else "未通过", "ok" if gate_passed else "bad")} '
+            f'<span class="topbar-note">（{policy_gate.get("passed", 0)} / '
+            f'{policy_gate.get("total", 0)} 项符合）</span></div></div>'
+        )
+        rows = [
+            [
+                check.get("name", ""),
+                "通过" if check.get("passed") else "未通过",
+                _num(check.get("actual")),
+                check.get("expected", ""),
+            ]
+            for check in policy_gate.get("checks") or []
+        ]
+        if rows:
+            parts.append(_table(["规则", "结果", "实际值", "要求"], rows))
+        else:
+            parts.append('<p class="empty-state">策略文件没有任何规则。</p>')
+        parts.append("</section>")
+    else:
+        parts.append(
+            '<section class="panel"><p class="empty-state">'
+            "本次运行未配置策略门禁。可在 prooftrail run / gate 命令中通过 --policy 指定策略文件。"
+            "</p></section>"
+        )
+    parts.append("</section>")
+
+    # ---------------------------------------------------------------- Page: semantic
+    parts.append(
+        '<section class="page" id="page-semantic" data-page-section="semantic" hidden>'
+    )
+    parts.append(
+        '<div class="page-head"><h1 class="page-title">语义建议</h1>'
+        '<p class="lead">LLM 语义评判与失败诊断仅作为非权威建议，不参与硬门禁判定。</p></div>'
+    )
     if semantic:
         rows = [
             [
@@ -594,30 +677,17 @@ def render_html(document: Mapping[str, Any]) -> str:
             for name, stats in semantic.items()
         ]
         parts.append(
-            '<section class="panel"><h2>语义建议（非权威）</h2>'
+            '<section class="panel"><h2>评判汇总</h2>'
             + _table(["评判项", "已评判", "通过率", "平均分"], rows)
             + "</section>"
         )
-
-    # Case explorer
-    fail_count = sum(1 for record in results if not record.get("hard_pass"))
-    warn_count = sum(
-        1 for record in results if int(record.get("soft_warning_count", 0) or 0) > 0
-    )
-    parts.append(
-        '<section class="panel"><div class="panel-head"><h2>用例明细</h2>'
-        '<div class="filters">'
-        f'<button class="filter-btn" type="button" data-filter="all" aria-pressed="true">全部 {len(results)}</button>'
-        f'<button class="filter-btn" type="button" data-filter="fail" aria-pressed="false">未通过 {fail_count}</button>'
-        f'<button class="filter-btn" type="button" data-filter="warn" aria-pressed="false">有告警 {warn_count}</button>'
-        '<input id="case-search" class="search" type="search" placeholder="搜索用例 ID 或场景" aria-label="搜索用例">'
-        "</div></div>"
-    )
-    parts.append('<div class="case-list">')
-    for record in results:
-        parts.append(_case_card(record))
-    parts.append("</div>")
-    parts.append('<p id="case-empty" class="empty-note" hidden>没有匹配的用例。</p>')
+    else:
+        parts.append(
+            '<section class="panel"><p class="empty-state">'
+            "本次运行没有语义评判结果。使用 --use-llm 并配置 PROOFTRAIL_MODEL 后，"
+            "可在用例中生成 answer_relevance / reference_correctness / groundedness 建议，以及失败诊断。"
+            "</p></section>"
+        )
     parts.append("</section>")
 
     parts.append(
@@ -628,6 +698,33 @@ def render_html(document: Mapping[str, Any]) -> str:
     parts.append(
         """<script>
 (function () {
+  var pages = Array.prototype.slice.call(document.querySelectorAll(".page"));
+  var links = Array.prototype.slice.call(document.querySelectorAll(".nav-link"));
+  function showPage(name) {
+    var exists = pages.some(function (page) { return page.id === "page-" + name; });
+    var target = exists ? name : "overview";
+    pages.forEach(function (page) { page.hidden = page.id !== "page-" + target; });
+    links.forEach(function (link) {
+      var active = link.getAttribute("data-page") === target;
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+  }
+  links.forEach(function (link) {
+    link.addEventListener("click", function (event) {
+      event.preventDefault();
+      var name = link.getAttribute("data-page") || "overview";
+      if (window.location.hash === "#" + name) showPage(name);
+      else window.location.hash = name;
+      window.scrollTo(0, 0);
+    });
+  });
+  window.addEventListener("hashchange", function () {
+    showPage((window.location.hash || "#overview").slice(1));
+  });
+  showPage((window.location.hash || "#overview").slice(1));
+
   var cards = Array.prototype.slice.call(document.querySelectorAll("details.case"));
   var buttons = Array.prototype.slice.call(document.querySelectorAll(".filter-btn"));
   var search = document.getElementById("case-search");

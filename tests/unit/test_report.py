@@ -23,6 +23,24 @@ def test_render_html_escapes_dynamic_values_and_contains_sections():
     assert "</html>" in html
 
 
+def test_render_html_has_paginated_navigation():
+    document = {
+        "run": {"run_id": "r1", "status": "passed"},
+        "summary": summarize_records([]),
+        "results": [],
+    }
+    html = render_html(document)
+    assert 'class="wrap nav"' in html
+    assert 'class="nav-link"' in html
+    for page in ("overview", "cases", "breakdown", "policy", "semantic"):
+        assert f'data-page="{page}"' in html
+        assert f'id="page-{page}"' in html
+    assert '<section class="page" id="page-overview"' in html
+    assert '<section class="page" id="page-cases"' in html
+    assert "本次运行未配置策略门禁" in html
+    assert "本次运行没有语义评判结果" in html
+
+
 def test_render_html_includes_policy_and_failures():
     summary = {
         "cases": 1,

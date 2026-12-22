@@ -23,9 +23,11 @@
 
 ## 界面预览
 
-[![ProofTrail 评测报告界面预览](docs/demo-report.png)](docs/demo-report.html)
+[![ProofTrail 评测报告总览](docs/demo-report.png)](docs/demo-report.html)
 
-点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）：支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
+[![ProofTrail 用例明细页](docs/demo-report-cases.png)](docs/demo-report.html#cases)
+
+点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）。页面顶部有导航栏，按功能分为「总览 / 用例明细 / 维度与场景 / 策略门禁 / 语义建议」五个页面，切换无需刷新；用例明细支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
 
 ## 架构
 
