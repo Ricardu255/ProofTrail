@@ -711,12 +711,16 @@ def compare_documents(
 
     quality_worse = bool(regressions) or metric_deltas["task_success_rate"] < 0
     quality_better = bool(improvements) or metric_deltas["task_success_rate"] > 0
-    if quality_worse or (perf_worse and not quality_better):
+    if quality_worse:
         verdict = "regressed"
     elif quality_better and perf_worse:
         verdict = "mixed"
-    elif quality_better or perf_better:
+    elif quality_better or (not quality_worse and perf_better and not perf_worse):
         verdict = "improved"
+    elif perf_better and perf_worse:
+        verdict = "mixed"
+    elif perf_worse:
+        verdict = "regressed"
     else:
         verdict = "unchanged"
 

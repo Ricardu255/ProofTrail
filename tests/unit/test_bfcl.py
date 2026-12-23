@@ -1,4 +1,5 @@
 from prooftrail.bfcl import (
+    _value_equal,
     bfcl_check,
     build_anthropic_tools,
     build_bfcl_cases,
@@ -162,3 +163,94 @@ def test_build_bfcl_cases_flattens_question_and_builds_tools():
     assert case.suite == "bfcl"
     assert case.metadata["anthropic_tools"][0]["name"] == "calculate_triangle_area"
     assert case.expected["bfcl_ground_truth"][0]["calculate_triangle_area"]["base"] == [10]
+
+
+def test_bfcl_string_normalization_allows_case_spacing_and_math_notation():
+    assert _value_equal("3x^2 + 2x - 1", "3x**2 + 2x - 1")
+    assert _value_equal("Sushi", "sushi")
+    assert _value_equal("Opens on Sundays", "opens on Sundays")
+    assert _value_equal("Students", "students")
+    assert not _value_equal("x^2", "x^3")
+
+
+def test_bfcl_nested_dict_and_list_ground_truth():
+    case = EvalCase.from_dict(
+        {
+            "id": "nested",
+            "input": "x",
+            "expected": {
+                "bfcl_ground_truth": [
+                    {
+                        "db_fetch_records": {
+                            "database_name": ["StudentDB"],
+                            "conditions": [
+                                {
+                                    "department": ["Science"],
+                                    "school": ["Bluebird High School", "Bluebird HS"],
+                                }
+                            ],
+                            "fetch_limit": ["", 0],
+                        }
+                    }
+                ]
+            },
+        }
+    )
+    trace = _trace(
+        [
+            (
+                "db_fetch_records",
+                {
+                    "database_name": "StudentDB",
+                    "conditions": {"department": "Science", "school": "Bluebird High School"},
+                },
+            )
+        ]
+    )
+    assert bfcl_check(case, trace)[0].passed is True
+    wrong = _trace(
+        [
+            (
+                "db_fetch_records",
+                {"database_name": "StudentDB", "conditions": {"department": "Arts"}},
+            )
+        ]
+    )
+    assert bfcl_check(case, wrong)[0].passed is False
+
+    list_case = EvalCase.from_dict(
+        {
+            "id": "nested-list",
+            "input": "x",
+            "expected": {
+                "bfcl_ground_truth": [
+                    {
+                        "database_query": {
+                            "table": ["user"],
+                            "conditions": [
+                                [
+                                    {"field": ["age"], "operation": [">"], "value": ["25"]},
+                                    {"field": ["job"], "operation": ["="], "value": ["engineer"]},
+                                ]
+                            ],
+                        }
+                    }
+                ]
+            },
+        }
+    )
+    list_trace = _trace(
+        [
+            (
+                "database_query",
+                {
+                    "table": "user",
+                    "conditions": [
+                        {"field": "age", "operation": ">", "value": "25"},
+                        {"field": "job", "operation": "=", "value": "engineer"},
+                    ],
+                },
+            )
+        ]
+    )
+    assert bfcl_check(list_case, list_trace)[0].passed is True

@@ -120,7 +120,18 @@ docker compose up --build
 - **OpenTelemetry**：每次运行/报告输出 `traces.otlp.json`，包含 root `invoke_agent` span 与逐步 `chat` / `execute_tool` span，属性使用 `gen_ai.*` 语义约定，可导入 Jaeger/Tempo/Langfuse/Phoenix 等支持 OTLP 的后端。
 - **Ragas / DeepEval**：`prooftrail export-eval --results results.json --format ragas|deepeval --output samples.jsonl` 导出兼容 JSONL（`user_input`/`response`/`reference`/`retrieved_contexts` 或 `input`/`actual_output`/`expected_output`/`retrieval_context`）。
 - **Anthropic Claude SDK**：`prooftrail.adapters.anthropic_sdk.build_anthropic_adapter` 使用官方 `anthropic` SDK（默认 `claude-opus-5-6`，支持工具循环、fallback beta 与 Trace 记录）。
-- **BFCL 真实数据集**：`benchmarks/bfcl/cases_100.jsonl` + `scripts/run_bfcl_benchmark.py` 支持两版 Prompt 对比评测（需要有效 `ANTHROPIC_API_KEY` 并清除错误的 `ANTHROPIC_BASE_URL`）。
+- **BFCL 真实数据集**：`benchmarks/bfcl/cases_100.jsonl` + `scripts/run_bfcl_benchmark.py`，支持 OpenCode Go（`deepseek-v4.1-flash`，Anthropic 兼容端点）或官方 Anthropic；已跑通 100 题 × 2 版 Prompt 对比，结果见 [benchmarks/bfcl/README.md](benchmarks/bfcl/README.md)。
+
+## 真实基准结果（BFCL 100 题，OpenCode Go · DeepSeek V4.1 Flash）
+
+| 版本 | 通过率 | 平均 Token | 总成本 | P95 延迟 |
+| --- | ---: | ---: | ---: | ---: |
+| baseline prompt | 96/100 (96.0%) | 512.5 | $0.0128 | 3255 ms |
+| strict prompt | 96/100 (96.0%) | 321.6 | $0.0098 | 2959 ms |
+
+- 配对差值 `+0.0%`，95% CI `[-4.0%, +4.0%]`，McNemar `p=1.0`（不显著）；strict 节省 **37.3%** Token、**23.1%** 成本
+- 2 个改善用例、2 个退化用例；框架因存在退化用例保守判为 `regressed`，统计层面无显著质量差异
+- 详见 [benchmarks/bfcl/README.md](benchmarks/bfcl/README.md) 与 `benchmarks/bfcl/results/comparison.md`
 
 ## 快速开始
 

@@ -194,24 +194,52 @@ def _matches_answer(actual_calls: list[dict[str, Any]], answer: Any) -> bool:
 def _args_match(actual_args: Any, expected_params: Mapping[str, Any]) -> bool:
     if not isinstance(actual_args, Mapping):
         return False
-    expected_options: dict[str, list[Any]] = {}
-    for key, value in expected_params.items():
-        options = value if isinstance(value, list) else [value]
-        expected_options[str(key)] = options
-    for key in actual_args:
-        if str(key) not in expected_options:
-            return False
-    for key, options in expected_options.items():
+    if any(str(key) not in expected_params for key in actual_args):
+        return False
+    for key, spec in expected_params.items():
+        options = spec if isinstance(spec, list) else [spec]
         if key in actual_args:
-            if not any(_value_equal(actual_args[key], option) for option in options):
+            if not _matches_options(actual_args[key], options):
                 return False
-        else:
-            if "" not in options:
-                return False
+        elif not _allows_missing(options):
+            return False
     return True
 
 
+def _allows_missing(options: list[Any]) -> bool:
+    return any(option == "" for option in options)
+
+
+def _matches_options(actual: Any, options: list[Any]) -> bool:
+    return any(_matches_option(actual, option) for option in options)
+
+
+def _matches_option(actual: Any, option: Any) -> bool:
+    if isinstance(option, Mapping):
+        if not isinstance(actual, Mapping):
+            return False
+        if not set(actual).issubset(option):
+            return False
+        for key, spec in option.items():
+            options = spec if isinstance(spec, list) else [spec]
+            if key in actual:
+                if not _matches_options(actual[key], options):
+                    return False
+            elif not _allows_missing(options):
+                return False
+        return True
+    if isinstance(option, (list, tuple)):
+        if not isinstance(actual, (list, tuple)) or len(actual) != len(option):
+            return False
+        return all(
+            _matches_option(a, e) for a, e in zip(actual, option, strict=True)
+        )
+    return _value_equal(actual, option)
+
+
 def _value_equal(actual: Any, expected: Any) -> bool:
+    if isinstance(actual, str) and isinstance(expected, str):
+        return _standardize_string(actual) == _standardize_string(expected)
     if isinstance(actual, bool) or isinstance(expected, bool):
         return actual is expected
     if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
@@ -225,3 +253,9 @@ def _value_equal(actual: Any, expected: Any) -> bool:
             _value_equal(actual[key], expected[key]) for key in expected
         )
     return actual == expected
+
+
+def _standardize_string(value: str) -> str:
+    """Match BFCL's lenient string comparison (case/space/punctuation-insensitive)."""
+    normalized = re.sub(r"[ ,./\-_*^]", "", value).lower()
+    return normalized.replace("'", '"')

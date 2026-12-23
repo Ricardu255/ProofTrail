@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -25,10 +27,25 @@ from prooftrail.bfcl import bfcl_check  # noqa: E402
 from prooftrail.metrics import compare_documents  # noqa: E402
 from prooftrail.report import render_compare  # noqa: E402
 
-DEFAULT_MODEL = "claude-opus-5-6"
 DEFAULT_CASES = ROOT / "benchmarks" / "bfcl" / "cases_100.jsonl"
 DEFAULT_OUTPUT_DIR = ROOT / "benchmarks" / "bfcl" / "results"
-PRICING = {"input_per_1m": 4.0, "output_per_1m": 20.0, "currency": "USD"}
+
+PROVIDERS: dict[str, dict[str, Any]] = {
+    "opencode-go": {
+        "model": "deepseek-v4.1-flash",
+        "base_url": "https://opencode.ai/inference/go/anthropic",
+        "price": {"input_per_1m": 0.15, "output_per_1m": 0.60, "currency": "USD"},
+        "fallbacks": False,
+        "token_envs": ("ANTHROPIC_AUTH_TOKEN", "OPENCODE_API_KEY", "ANTHROPIC_API_KEY"),
+    },
+    "anthropic": {
+        "model": "claude-opus-5-6",
+        "base_url": None,
+        "price": {"input_per_1m": 4.0, "output_per_1m": 20.0, "currency": "USD"},
+        "fallbacks": True,
+        "token_envs": ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
+    },
+}
 
 PROMPT_VARIANTS: dict[str, str] = {
     "baseline": (
@@ -45,11 +62,33 @@ PROMPT_VARIANTS: dict[str, str] = {
 }
 
 
+def _resolve_provider(
+    provider: str, model_override: str | None, base_url_override: str | None
+) -> tuple[dict[str, Any], str, str | None, str, str]:
+    config = PROVIDERS[provider]
+    model = model_override or str(config["model"])
+    base_url = base_url_override or config["base_url"]
+    token = ""
+    token_env = ""
+    for env_name in config["token_envs"]:
+        if os.environ.get(env_name):
+            token = os.environ[env_name]
+            token_env = env_name
+            break
+    if not token:
+        raise SystemExit(
+            "missing API token; set one of: " + ", ".join(config["token_envs"])
+        )
+    return config, model, base_url, token, token_env
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run BFCL benchmark with Claude API")
+    parser = argparse.ArgumentParser(description="Run BFCL benchmark with Claude-compatible API")
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
-    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--provider", choices=tuple(PROVIDERS), default="opencode-go")
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--base-url", default=None)
     parser.add_argument("--variants", default="baseline,strict")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--workers", type=int, default=4)
@@ -57,6 +96,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--effort", default="low")
     parser.add_argument("--max-tokens", type=int, default=16000)
     args = parser.parse_args(argv)
+
+    config, model, base_url, token, token_env = _resolve_provider(
+        args.provider, args.model, args.base_url
+    )
+    pricing = dict(config["price"])
+    headers = (
+        {"x-opencode-session": str(uuid.uuid4())}
+        if args.provider == "opencode-go"
+        else None
+    )
+    if args.provider == "opencode-go":
+        auth_kwargs: dict[str, Any] = {"auth_token": token, "api_key": None}
+    elif token_env == "ANTHROPIC_AUTH_TOKEN":
+        auth_kwargs = {"auth_token": token, "api_key": None}
+    else:
+        auth_kwargs = {"api_key": token, "auth_token": None}
 
     cases = load_cases(args.cases, "bfcl")
     if args.limit is not None:
@@ -69,19 +124,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     documents: dict[str, dict[str, Any]] = {}
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    print(
+        f"provider={args.provider} model={model} base_url={base_url or 'default'} "
+        f"token_env={token_env}"
+    )
     with tempfile.TemporaryDirectory() as tmp:
         with ResultStore(Path(tmp) / "bfcl.db") as store:
             for variant in variants:
                 adapter = build_anthropic_adapter(
-                    model=args.model,
+                    model=model,
                     tools_provider=lambda case: case.metadata["anthropic_tools"],
                     system_prompt=PROMPT_VARIANTS[variant],
                     max_tokens=args.max_tokens,
                     max_steps=1,
                     effort=args.effort,
-                    fallbacks=True,
+                    fallbacks=bool(config["fallbacks"]),
+                    headers=headers,
+                    base_url=base_url,
+                    **auth_kwargs,
                     extra_checks=bfcl_check,
-                    name=f"claude-bfcl-{variant}",
+                    name=f"{args.provider}-bfcl-{variant}",
                     max_concurrency=args.workers,
                 )
                 engine = EvaluationEngine(
@@ -90,7 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     workers=args.workers,
                     retries=1,
                     timeout_seconds=args.timeout,
-                    pricing=PRICING,
+                    pricing=pricing,
                 )
                 started = time.perf_counter()
                 document = engine.run_suite(
@@ -105,7 +167,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.output_dir,
                     variant,
                     document,
-                    model=args.model,
+                    provider=args.provider,
+                    model=model,
+                    base_url=base_url,
+                    pricing=pricing,
                     effort=args.effort,
                     prompt=PROMPT_VARIANTS[variant],
                     elapsed_seconds=round(elapsed, 2),
@@ -159,7 +224,10 @@ def write_variant_outputs(
     variant: str,
     document: Mapping[str, Any],
     *,
+    provider: str,
     model: str,
+    base_url: str | None,
+    pricing: Mapping[str, Any],
     effort: str,
     prompt: str,
     elapsed_seconds: float,
@@ -172,7 +240,10 @@ def write_variant_outputs(
         json.dumps(
             {
                 "variant": variant,
+                "provider": provider,
                 "model": model,
+                "base_url": base_url,
+                "pricing": dict(pricing),
                 "effort": effort,
                 "system_prompt": prompt,
                 "run": run,

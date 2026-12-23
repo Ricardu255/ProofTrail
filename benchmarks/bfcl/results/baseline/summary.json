@@ -1,0 +1,189 @@
+{
+  "variant": "baseline",
+  "provider": "opencode-go",
+  "model": "deepseek-v4.1-flash",
+  "base_url": "https://opencode.ai/inference/go/anthropic",
+  "pricing": {
+    "input_per_1m": 0.15,
+    "output_per_1m": 0.6,
+    "currency": "USD"
+  },
+  "effort": "low",
+  "system_prompt": "You are a helpful assistant. Use the provided tools when needed to answer the user's request.",
+  "run": {
+    "run_id": "bfcl-baseline-20261223-132105",
+    "adapter": "opencode-go-bfcl-baseline",
+    "suite": "bfcl-baseline",
+    "source": "online",
+    "status": "failed",
+    "case_count": 100,
+    "hard_failures": 4,
+    "soft_warnings": 0,
+    "workers": 4,
+    "retries": 1,
+    "timeout_seconds": 120.0,
+    "run_identity": null,
+    "framework_version": "0.1.0",
+    "dataset_digest": "d4de2964d58241d22c87c5d03a7b6ee6180c8f9dd4629785289b94360160c32f",
+    "started_at": "2026-12-23T05:21:05.865103+00:00",
+    "finished_at": "2026-12-23T05:22:15.793873+00:00"
+  },
+  "summary": {
+    "cases": 100,
+    "hard_passes": 96,
+    "task_success_rate": 0.96,
+    "task_success_ci95": [
+      0.9016,
+      0.9843
+    ],
+    "soft_warning_total": 0,
+    "pass_at_k": [
+      {
+        "k": 1,
+        "cases": 100,
+        "pass_at_k": 0.96,
+        "pass_all_at_k": 0.96
+      }
+    ],
+    "checks": {
+      "total": 300,
+      "by_dimension": {
+        "correctness": {
+          "total": 100,
+          "passed": 96,
+          "pass_rate": 0.96,
+          "ci95": [
+            0.9016,
+            0.9843
+          ],
+          "avg_score": 0.96
+        },
+        "observability": {
+          "total": 200,
+          "passed": 200,
+          "pass_rate": 1.0,
+          "ci95": [
+            0.9812,
+            1.0
+          ],
+          "avg_score": 1.0
+        }
+      },
+      "by_layer": {
+        "outcome": {
+          "total": 100,
+          "passed": 96,
+          "pass_rate": 0.96,
+          "ci95": [
+            0.9016,
+            0.9843
+          ],
+          "avg_score": 0.96
+        },
+        "structure": {
+          "total": 200,
+          "passed": 200,
+          "pass_rate": 1.0,
+          "ci95": [
+            0.9812,
+            1.0
+          ],
+          "avg_score": 1.0
+        }
+      },
+      "by_check": {
+        "outcome/bfcl_exact_match": {
+          "total": 100,
+          "passed": 96,
+          "pass_rate": 0.96,
+          "ci95": [
+            0.9016,
+            0.9843
+          ],
+          "avg_score": 0.96
+        },
+        "structure/final_output": {
+          "total": 100,
+          "passed": 100,
+          "pass_rate": 1.0,
+          "ci95": [
+            0.963,
+            1.0
+          ],
+          "avg_score": 1.0
+        },
+        "structure/trace_id": {
+          "total": 100,
+          "passed": 100,
+          "pass_rate": 1.0,
+          "ci95": [
+            0.963,
+            1.0
+          ],
+          "avg_score": 1.0
+        }
+      }
+    },
+    "latency": {
+      "agent": {
+        "mean_ms": 2621.15,
+        "p50_ms": 2569.04,
+        "p95_ms": 3255.1
+      },
+      "wall": {
+        "mean_ms": 2749.28,
+        "p50_ms": 2601.74,
+        "p95_ms": 3860.19
+      }
+    },
+    "tokens": {
+      "input": 39932,
+      "output": 11318,
+      "total": 51250,
+      "avg_total": 512.5
+    },
+    "cost": {
+      "total": 0.012781,
+      "avg": 0.000128,
+      "currency": "USD"
+    },
+    "tools": {
+      "total_calls": 100,
+      "avg_calls_per_case": 1.0,
+      "error_rate": 0.0,
+      "sequence_match": {
+        "total": 0,
+        "matched": 0,
+        "rate": null
+      },
+      "tool_call_f1": {
+        "cases": 0,
+        "precision": null,
+        "recall": null,
+        "f1": null
+      }
+    },
+    "reliability": {
+      "max_trials": 1,
+      "trials_total": 100,
+      "trial_agreement_rate": null,
+      "output_consistency": null
+    },
+    "semantic_advisory": {},
+    "events_total": 200,
+    "scenarios": {
+      "single_tool": {
+        "cases": 100,
+        "hard_passes": 96,
+        "pass_rate": 0.96,
+        "ci95": [
+          0.9016,
+          0.9843
+        ],
+        "p95_latency_ms": 3255.1,
+        "avg_tokens": 512.5
+      }
+    }
+  },
+  "elapsed_seconds": 69.94
+}

@@ -35,6 +35,8 @@ class AnthropicToolAgent:
         effort: str = "medium",
         fallbacks: bool = True,
         api_key: str | None = None,
+        auth_token: str | None = None,
+        headers: Mapping[str, str] | None = None,
         base_url: str | None = None,
         target_id: str = "claude-agent",
         target_version: str = "unknown",
@@ -53,8 +55,10 @@ class AnthropicToolAgent:
         self.max_steps = max_steps
         self.effort = effort
         self.fallbacks = fallbacks
-        self.api_key = api_key or os.environ.get("ANTHROPIC_API_KEY")
-        self.base_url = base_url or os.environ.get("ANTHROPIC_BASE_URL")
+        self.api_key = api_key
+        self.auth_token = auth_token
+        self.headers = dict(headers or {})
+        self.base_url = base_url if base_url is not None else os.environ.get("ANTHROPIC_BASE_URL")
         self.target_id = target_id
         self.target_version = target_version
 
@@ -67,10 +71,18 @@ class AnthropicToolAgent:
                     "Anthropic SDK is not installed; run pip install anthropic"
                 ) from error
             kwargs: dict[str, Any] = {}
-            if self.api_key:
+            if self.auth_token:
+                kwargs["auth_token"] = self.auth_token
+            elif self.api_key:
                 kwargs["api_key"] = self.api_key
+            elif os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+                kwargs["auth_token"] = os.environ["ANTHROPIC_AUTH_TOKEN"]
+            elif os.environ.get("ANTHROPIC_API_KEY"):
+                kwargs["api_key"] = os.environ["ANTHROPIC_API_KEY"]
             if self.base_url:
                 kwargs["base_url"] = self.base_url
+            if self.headers:
+                kwargs["default_headers"] = self.headers
             self._client = anthropic.Anthropic(**kwargs)
         return self._client
 
@@ -264,6 +276,10 @@ def build_anthropic_adapter(
     max_steps: int = 8,
     effort: str = "medium",
     fallbacks: bool = True,
+    api_key: str | None = None,
+    auth_token: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    base_url: str | None = None,
     hard_gates: Sequence[Rule] = (),
     soft_quality: Sequence[Rule] = (),
     extra_checks: Any = None,
@@ -281,6 +297,10 @@ def build_anthropic_adapter(
         max_steps=max_steps,
         effort=effort,
         fallbacks=fallbacks,
+        api_key=api_key,
+        auth_token=auth_token,
+        headers=headers,
+        base_url=base_url,
         target_id=name,
     )
     return ProjectAdapter(
