@@ -11,13 +11,13 @@
   "effort": "low",
   "system_prompt": "You are a helpful assistant. Use the provided tools when needed to answer the user's request.",
   "run": {
-    "run_id": "bfcl-baseline-20261223-132105",
+    "run_id": "bfcl-baseline-20261223-145801",
     "adapter": "opencode-go-bfcl-baseline",
     "suite": "bfcl-baseline",
     "source": "online",
     "status": "failed",
     "case_count": 100,
-    "hard_failures": 4,
+    "hard_failures": 3,
     "soft_warnings": 0,
     "workers": 4,
     "retries": 1,
@@ -25,24 +25,24 @@
     "run_identity": null,
     "framework_version": "0.1.0",
     "dataset_digest": "d4de2964d58241d22c87c5d03a7b6ee6180c8f9dd4629785289b94360160c32f",
-    "started_at": "2026-12-23T05:21:05.865103+00:00",
-    "finished_at": "2026-12-23T05:22:15.793873+00:00"
+    "started_at": "2026-12-23T06:58:01.313100+00:00",
+    "finished_at": "2026-12-23T06:59:18.708143+00:00"
   },
   "summary": {
     "cases": 100,
-    "hard_passes": 96,
-    "task_success_rate": 0.96,
+    "hard_passes": 97,
+    "task_success_rate": 0.97,
     "task_success_ci95": [
-      0.9016,
-      0.9843
+      0.9155,
+      0.9897
     ],
     "soft_warning_total": 0,
     "pass_at_k": [
       {
         "k": 1,
         "cases": 100,
-        "pass_at_k": 0.96,
-        "pass_all_at_k": 0.96
+        "pass_at_k": 0.97,
+        "pass_all_at_k": 0.97
       }
     ],
     "checks": {
@@ -50,13 +50,13 @@
       "by_dimension": {
         "correctness": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "observability": {
           "total": 200,
@@ -72,13 +72,13 @@
       "by_layer": {
         "outcome": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "structure": {
           "total": 200,
@@ -94,13 +94,13 @@
       "by_check": {
         "outcome/bfcl_exact_match": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "structure/final_output": {
           "total": 100,
@@ -126,25 +126,25 @@
     },
     "latency": {
       "agent": {
-        "mean_ms": 2621.15,
-        "p50_ms": 2569.04,
-        "p95_ms": 3255.1
+        "mean_ms": 2956.9,
+        "p50_ms": 2834.76,
+        "p95_ms": 3938.4
       },
       "wall": {
-        "mean_ms": 2749.28,
-        "p50_ms": 2601.74,
-        "p95_ms": 3860.19
+        "mean_ms": 3069.66,
+        "p50_ms": 2840.3,
+        "p95_ms": 4453.4
       }
     },
     "tokens": {
-      "input": 39932,
-      "output": 11318,
-      "total": 51250,
-      "avg_total": 512.5
+      "input": 40956,
+      "output": 11932,
+      "total": 52888,
+      "avg_total": 528.88
     },
     "cost": {
-      "total": 0.012781,
-      "avg": 0.000128,
+      "total": 0.013303,
+      "avg": 0.000133,
       "currency": "USD"
     },
     "tools": {
@@ -174,16 +174,16 @@
     "scenarios": {
       "single_tool": {
         "cases": 100,
-        "hard_passes": 96,
-        "pass_rate": 0.96,
+        "hard_passes": 97,
+        "pass_rate": 0.97,
         "ci95": [
-          0.9016,
-          0.9843
+          0.9155,
+          0.9897
         ],
-        "p95_latency_ms": 3255.1,
-        "avg_tokens": 512.5
+        "p95_latency_ms": 3938.4,
+        "avg_tokens": 528.88
       }
     }
   },
-  "elapsed_seconds": 69.94
+  "elapsed_seconds": 77.4
 }

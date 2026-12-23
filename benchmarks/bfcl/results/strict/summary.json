@@ -11,13 +11,13 @@
   "effort": "low",
   "system_prompt": "You are a careful function-calling agent. Choose the single best matching tool and call it. Extract every required argument exactly as stated by the user. Include optional arguments only when the tool description defines a default or the user clearly implies a value. Never invent arguments or call unrelated tools. Always call the appropriate tool instead of answering from memory.",
   "run": {
-    "run_id": "bfcl-strict-20261223-132105",
+    "run_id": "bfcl-strict-20261223-145801",
     "adapter": "opencode-go-bfcl-strict",
     "suite": "bfcl-strict",
     "source": "online",
     "status": "failed",
     "case_count": 100,
-    "hard_failures": 4,
+    "hard_failures": 3,
     "soft_warnings": 0,
     "workers": 4,
     "retries": 1,
@@ -25,24 +25,24 @@
     "run_identity": null,
     "framework_version": "0.1.0",
     "dataset_digest": "d4de2964d58241d22c87c5d03a7b6ee6180c8f9dd4629785289b94360160c32f",
-    "started_at": "2026-12-23T05:22:15.803823+00:00",
-    "finished_at": "2026-12-23T05:23:13.576226+00:00"
+    "started_at": "2026-12-23T06:59:18.716594+00:00",
+    "finished_at": "2026-12-23T07:00:25.361548+00:00"
   },
   "summary": {
     "cases": 100,
-    "hard_passes": 96,
-    "task_success_rate": 0.96,
+    "hard_passes": 97,
+    "task_success_rate": 0.97,
     "task_success_ci95": [
-      0.9016,
-      0.9843
+      0.9155,
+      0.9897
     ],
     "soft_warning_total": 0,
     "pass_at_k": [
       {
         "k": 1,
         "cases": 100,
-        "pass_at_k": 0.96,
-        "pass_all_at_k": 0.96
+        "pass_at_k": 0.97,
+        "pass_all_at_k": 0.97
       }
     ],
     "checks": {
@@ -50,13 +50,13 @@
       "by_dimension": {
         "correctness": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "observability": {
           "total": 200,
@@ -72,13 +72,13 @@
       "by_layer": {
         "outcome": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "structure": {
           "total": 200,
@@ -94,13 +94,13 @@
       "by_check": {
         "outcome/bfcl_exact_match": {
           "total": 100,
-          "passed": 96,
-          "pass_rate": 0.96,
+          "passed": 97,
+          "pass_rate": 0.97,
           "ci95": [
-            0.9016,
-            0.9843
+            0.9155,
+            0.9897
           ],
-          "avg_score": 0.96
+          "avg_score": 0.97
         },
         "structure/final_output": {
           "total": 100,
@@ -126,25 +126,25 @@
     },
     "latency": {
       "agent": {
-        "mean_ms": 2270.7,
-        "p50_ms": 2204.63,
-        "p95_ms": 2958.79
+        "mean_ms": 2632.45,
+        "p50_ms": 2451.51,
+        "p95_ms": 3683.53
       },
       "wall": {
-        "mean_ms": 2271.42,
-        "p50_ms": 2205.07,
-        "p95_ms": 2959.17
+        "mean_ms": 2633.19,
+        "p50_ms": 2453.66,
+        "p95_ms": 3683.9
       }
     },
     "tokens": {
-      "input": 21024,
-      "output": 11133,
-      "total": 32157,
-      "avg_total": 321.57
+      "input": 45856,
+      "output": 11607,
+      "total": 57463,
+      "avg_total": 574.63
     },
     "cost": {
-      "total": 0.009833,
-      "avg": 9.8e-05,
+      "total": 0.013843,
+      "avg": 0.000138,
       "currency": "USD"
     },
     "tools": {
@@ -174,16 +174,16 @@
     "scenarios": {
       "single_tool": {
         "cases": 100,
-        "hard_passes": 96,
-        "pass_rate": 0.96,
+        "hard_passes": 97,
+        "pass_rate": 0.97,
         "ci95": [
-          0.9016,
-          0.9843
+          0.9155,
+          0.9897
         ],
-        "p95_latency_ms": 2958.79,
-        "avg_tokens": 321.57
+        "p95_latency_ms": 3683.53,
+        "avg_tokens": 574.63
       }
     }
   },
-  "elapsed_seconds": 57.78
+  "elapsed_seconds": 66.65
 }

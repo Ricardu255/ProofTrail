@@ -1,12 +1,12 @@
 {
   "verdict": "regressed",
-  "baseline_run_id": "bfcl-baseline-20261223-132105",
-  "candidate_run_id": "bfcl-strict-20261223-132105",
+  "baseline_run_id": "bfcl-baseline-20261223-145801",
+  "candidate_run_id": "bfcl-strict-20261223-145801",
   "metric_deltas": {
     "task_success_rate": 0.0,
-    "p95_latency_ms": -296.31,
-    "avg_tokens": -190.93,
-    "avg_cost": -3e-05,
+    "p95_latency_ms": -254.87,
+    "avg_tokens": 45.75,
+    "avg_cost": 5e-06,
     "soft_warning_total": 0
   },
   "dimension_deltas": {
@@ -18,13 +18,13 @@
     "paired_cases": 100,
     "delta": 0.0,
     "ci95": [
-      -0.04,
-      0.04
+      -0.03,
+      0.03
     ],
     "p_value": 1.0,
     "significant": false,
-    "improvements": 2,
-    "regressions": 2,
+    "improvements": 1,
+    "regressions": 1,
     "method": "paired_bootstrap_ci+exact_mcnemar",
     "resamples": 2000,
     "seed": 20260101
@@ -38,10 +38,10 @@
     "pass_at_k": [
       {
         "k": 1,
-        "baseline_pass_at_k": 0.96,
-        "candidate_pass_at_k": 0.96,
-        "baseline_pass_all_at_k": 0.96,
-        "candidate_pass_all_at_k": 0.96
+        "baseline_pass_at_k": 0.97,
+        "candidate_pass_at_k": 0.97,
+        "baseline_pass_all_at_k": 0.97,
+        "candidate_pass_all_at_k": 0.97
       }
     ],
     "flaky_cases_before": [],
@@ -55,65 +55,24 @@
   },
   "case_diffs": [
     {
-      "case_id": "bfcl-simple_python_0",
-      "direction": "improved",
-      "hard_pass_before": false,
-      "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_triangle_area\", \"input\": {\"base\": 10, \"height\": 5, \"unit\": \"square units\"}}]",
-      "candidate_output": "[{\"name\": \"calculate_triangle_area\", \"input\": {\"base\": 10, \"height\": 5, \"unit\": \"units\"}}]",
-      "output_changed": true,
-      "output_diff": [
-        "--- baseline",
-        "+++ candidate",
-        "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_triangle_area\", \"input\": {\"base\": 10, \"height\": 5, \"unit\": \"square units\"}}]",
-        "+[{\"name\": \"calculate_triangle_area\", \"input\": {\"base\": 10, \"height\": 5, \"unit\": \"units\"}}]"
-      ],
-      "baseline_tools": [
-        {
-          "name": "calculate_triangle_area",
-          "input": "{\"base\": 10, \"height\": 5, \"unit\": \"square units\"}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "candidate_tools": [
-        {
-          "name": "calculate_triangle_area",
-          "input": "{\"base\": 10, \"height\": 5, \"unit\": \"units\"}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "tools_changed": true,
-      "new_failed_checks": [],
-      "fixed_checks": [
-        "outcome/bfcl_exact_match"
-      ]
-    },
-    {
       "case_id": "bfcl-simple_python_14",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}}]",
-      "candidate_output": "[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\"}}]",
+      "baseline_output": "[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\"}}]",
+      "candidate_output": "[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}}]",
-        "+[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\"}}]"
+        "-[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\"}}]",
+        "+[{\"name\": \"calculate_derivative\", \"input\": {\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}}]"
       ],
       "baseline_tools": [
         {
           "name": "calculate_derivative",
-          "input": "{\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}",
+          "input": "{\"function\": \"3x^2 + 2x - 1\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -123,7 +82,7 @@
       "candidate_tools": [
         {
           "name": "calculate_derivative",
-          "input": "{\"function\": \"3x^2 + 2x - 1\"}",
+          "input": "{\"function\": \"3x^2 + 2x - 1\", \"x_value\": 0}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -174,24 +133,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_16",
+      "case_id": "bfcl-simple_python_25",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculus_derivative\", \"input\": {\"function\": \"2*x^2\", \"function_variable\": \"x\", \"value\": 1}}]",
-      "candidate_output": "[{\"name\": \"calculus_derivative\", \"input\": {\"function\": \"2x^2\", \"value\": 1}}]",
+      "baseline_output": "[{\"name\": \"calculate_final_velocity\", \"input\": {\"gravity\": 9.81, \"height\": 150, \"initial_velocity\": 0}}]",
+      "candidate_output": "[{\"name\": \"calculate_final_velocity\", \"input\": {\"height\": 150, \"initial_velocity\": 0}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculus_derivative\", \"input\": {\"function\": \"2*x^2\", \"function_variable\": \"x\", \"value\": 1}}]",
-        "+[{\"name\": \"calculus_derivative\", \"input\": {\"function\": \"2x^2\", \"value\": 1}}]"
+        "-[{\"name\": \"calculate_final_velocity\", \"input\": {\"gravity\": 9.81, \"height\": 150, \"initial_velocity\": 0}}]",
+        "+[{\"name\": \"calculate_final_velocity\", \"input\": {\"height\": 150, \"initial_velocity\": 0}}]"
       ],
       "baseline_tools": [
         {
-          "name": "calculus_derivative",
-          "input": "{\"function\": \"2*x^2\", \"function_variable\": \"x\", \"value\": 1}",
+          "name": "calculate_final_velocity",
+          "input": "{\"gravity\": 9.81, \"height\": 150, \"initial_velocity\": 0}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -200,8 +159,8 @@
       ],
       "candidate_tools": [
         {
-          "name": "calculus_derivative",
-          "input": "{\"function\": \"2x^2\", \"value\": 1}",
+          "name": "calculate_final_velocity",
+          "input": "{\"height\": 150, \"initial_velocity\": 0}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -213,57 +172,18 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_17",
-      "direction": "changed",
-      "hard_pass_before": true,
-      "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"get_prime_factors\", \"input\": {\"number\": 450, \"formatted\": true}}]",
-      "candidate_output": "[{\"name\": \"get_prime_factors\", \"input\": {\"formatted\": true, \"number\": 450}}]",
-      "output_changed": true,
-      "output_diff": [
-        "--- baseline",
-        "+++ candidate",
-        "@@ -1 +1 @@",
-        "-[{\"name\": \"get_prime_factors\", \"input\": {\"number\": 450, \"formatted\": true}}]",
-        "+[{\"name\": \"get_prime_factors\", \"input\": {\"formatted\": true, \"number\": 450}}]"
-      ],
-      "baseline_tools": [
-        {
-          "name": "get_prime_factors",
-          "input": "{\"formatted\": true, \"number\": 450}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "candidate_tools": [
-        {
-          "name": "get_prime_factors",
-          "input": "{\"formatted\": true, \"number\": 450}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "tools_changed": false,
-      "new_failed_checks": [],
-      "fixed_checks": []
-    },
-    {
       "case_id": "bfcl-simple_python_29",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"gravity\": -9.81, \"initial_speed\": 0, \"time\": 5}}]",
+      "baseline_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"time\": 5, \"initial_speed\": 0, \"gravity\": -9.81}}]",
       "candidate_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"time\": 5}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_final_speed\", \"input\": {\"gravity\": -9.81, \"initial_speed\": 0, \"time\": 5}}]",
+        "-[{\"name\": \"calculate_final_speed\", \"input\": {\"time\": 5, \"initial_speed\": 0, \"gravity\": -9.81}}]",
         "+[{\"name\": \"calculate_final_speed\", \"input\": {\"time\": 5}}]"
       ],
       "baseline_tools": [
@@ -291,63 +211,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_30",
-      "direction": "changed",
-      "hard_pass_before": true,
-      "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"kinematics_final_velocity_from_distance\", \"input\": {\"acceleration\": 4, \"distance\": 300}}]",
-      "candidate_output": "[{\"name\": \"kinematics_final_velocity_from_distance\", \"input\": {\"acceleration\": 4, \"distance\": 300, \"initial_velocity\": 0}}]",
-      "output_changed": true,
-      "output_diff": [
-        "--- baseline",
-        "+++ candidate",
-        "@@ -1 +1 @@",
-        "-[{\"name\": \"kinematics_final_velocity_from_distance\", \"input\": {\"acceleration\": 4, \"distance\": 300}}]",
-        "+[{\"name\": \"kinematics_final_velocity_from_distance\", \"input\": {\"acceleration\": 4, \"distance\": 300, \"initial_velocity\": 0}}]"
-      ],
-      "baseline_tools": [
-        {
-          "name": "kinematics_final_velocity_from_distance",
-          "input": "{\"acceleration\": 4, \"distance\": 300}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "candidate_tools": [
-        {
-          "name": "kinematics_final_velocity_from_distance",
-          "input": "{\"acceleration\": 4, \"distance\": 300, \"initial_velocity\": 0}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "tools_changed": true,
-      "new_failed_checks": [],
-      "fixed_checks": []
-    },
-    {
       "case_id": "bfcl-simple_python_32",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"gravity\": 9.8, \"height\": 100, \"initial_velocity\": 0}}]",
-      "candidate_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"initial_velocity\": 0, \"height\": 100}}]",
+      "baseline_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"initial_velocity\": 0, \"height\": 100}}]",
+      "candidate_output": "[{\"name\": \"calculate_final_speed\", \"input\": {\"height\": 100, \"initial_velocity\": 0}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_final_speed\", \"input\": {\"gravity\": 9.8, \"height\": 100, \"initial_velocity\": 0}}]",
-        "+[{\"name\": \"calculate_final_speed\", \"input\": {\"initial_velocity\": 0, \"height\": 100}}]"
+        "-[{\"name\": \"calculate_final_speed\", \"input\": {\"initial_velocity\": 0, \"height\": 100}}]",
+        "+[{\"name\": \"calculate_final_speed\", \"input\": {\"height\": 100, \"initial_velocity\": 0}}]"
       ],
       "baseline_tools": [
         {
           "name": "calculate_final_speed",
-          "input": "{\"gravity\": 9.8, \"height\": 100, \"initial_velocity\": 0}",
+          "input": "{\"height\": 100, \"initial_velocity\": 0}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -364,46 +245,7 @@
           "duration_ms": 0.0
         }
       ],
-      "tools_changed": true,
-      "new_failed_checks": [],
-      "fixed_checks": []
-    },
-    {
-      "case_id": "bfcl-simple_python_38",
-      "direction": "changed",
-      "hard_pass_before": true,
-      "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_electrostatic_potential\", \"input\": {\"charge1\": 1e-09, \"charge2\": 2e-09, \"constant\": 8990000000, \"distance\": 0.05}}]",
-      "candidate_output": "[{\"name\": \"calculate_electrostatic_potential\", \"input\": {\"charge1\": 1e-09, \"charge2\": 2e-09, \"distance\": 0.05}}]",
-      "output_changed": true,
-      "output_diff": [
-        "--- baseline",
-        "+++ candidate",
-        "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_electrostatic_potential\", \"input\": {\"charge1\": 1e-09, \"charge2\": 2e-09, \"constant\": 8990000000, \"distance\": 0.05}}]",
-        "+[{\"name\": \"calculate_electrostatic_potential\", \"input\": {\"charge1\": 1e-09, \"charge2\": 2e-09, \"distance\": 0.05}}]"
-      ],
-      "baseline_tools": [
-        {
-          "name": "calculate_electrostatic_potential",
-          "input": "{\"charge1\": 1e-09, \"charge2\": 2e-09, \"constant\": 8990000000, \"distance\": 0.05}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "candidate_tools": [
-        {
-          "name": "calculate_electrostatic_potential",
-          "input": "{\"charge1\": 1e-09, \"charge2\": 2e-09, \"distance\": 0.05}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "tools_changed": true,
+      "tools_changed": false,
       "new_failed_checks": [],
       "fixed_checks": []
     },
@@ -412,20 +254,20 @@
       "direction": "improved",
       "hard_pass_before": false,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"permeability\": 1.256637e-06, \"radius\": 4}}]",
+      "baseline_output": "[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"permeability\": 1.2566e-06, \"radius\": 4}}]",
       "candidate_output": "[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"radius\": 4}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"permeability\": 1.256637e-06, \"radius\": 4}}]",
+        "-[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"permeability\": 1.2566e-06, \"radius\": 4}}]",
         "+[{\"name\": \"calculate_magnetic_field\", \"input\": {\"current\": 5, \"radius\": 4}}]"
       ],
       "baseline_tools": [
         {
           "name": "calculate_magnetic_field",
-          "input": "{\"current\": 5, \"permeability\": 1.256637e-06, \"radius\": 4}",
+          "input": "{\"current\": 5, \"permeability\": 1.2566e-06, \"radius\": 4}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -449,24 +291,24 @@
       ]
     },
     {
-      "case_id": "bfcl-simple_python_44",
+      "case_id": "bfcl-simple_python_42",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_electric_field_strength\", \"input\": {\"charge\": 0.01, \"distance\": 4}}]",
-      "candidate_output": "[{\"name\": \"calculate_electric_field_strength\", \"input\": {\"charge\": 0.01, \"distance\": 4, \"medium\": \"vacuum\"}}]",
+      "baseline_output": "[{\"name\": \"calculate_resonant_frequency\", \"input\": {\"capacitance\": 0.0001, \"inductance\": 0.05, \"round_off\": 2}}]",
+      "candidate_output": "[{\"name\": \"calculate_resonant_frequency\", \"input\": {\"capacitance\": 0.0001, \"inductance\": 0.05}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_electric_field_strength\", \"input\": {\"charge\": 0.01, \"distance\": 4}}]",
-        "+[{\"name\": \"calculate_electric_field_strength\", \"input\": {\"charge\": 0.01, \"distance\": 4, \"medium\": \"vacuum\"}}]"
+        "-[{\"name\": \"calculate_resonant_frequency\", \"input\": {\"capacitance\": 0.0001, \"inductance\": 0.05, \"round_off\": 2}}]",
+        "+[{\"name\": \"calculate_resonant_frequency\", \"input\": {\"capacitance\": 0.0001, \"inductance\": 0.05}}]"
       ],
       "baseline_tools": [
         {
-          "name": "calculate_electric_field_strength",
-          "input": "{\"charge\": 0.01, \"distance\": 4}",
+          "name": "calculate_resonant_frequency",
+          "input": "{\"capacitance\": 0.0001, \"inductance\": 0.05, \"round_off\": 2}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -475,8 +317,8 @@
       ],
       "candidate_tools": [
         {
-          "name": "calculate_electric_field_strength",
-          "input": "{\"charge\": 0.01, \"distance\": 4, \"medium\": \"vacuum\"}",
+          "name": "calculate_resonant_frequency",
+          "input": "{\"capacitance\": 0.0001, \"inductance\": 0.05}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -488,24 +330,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_47",
+      "case_id": "bfcl-simple_python_54",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"get_boiling_melting_points\", \"input\": {\"sea_level\": 5000, \"substance\": \"water\"}}]",
-      "candidate_output": "[{\"name\": \"get_boiling_melting_points\", \"input\": {\"substance\": \"water\", \"sea_level\": 5000}}]",
+      "baseline_output": "[{\"name\": \"get_protein_sequence\", \"input\": {\"gene\": \"BRCA1\", \"species\": \"Homo sapiens\"}}]",
+      "candidate_output": "[{\"name\": \"get_protein_sequence\", \"input\": {\"gene\": \"BRCA1\"}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"get_boiling_melting_points\", \"input\": {\"sea_level\": 5000, \"substance\": \"water\"}}]",
-        "+[{\"name\": \"get_boiling_melting_points\", \"input\": {\"substance\": \"water\", \"sea_level\": 5000}}]"
+        "-[{\"name\": \"get_protein_sequence\", \"input\": {\"gene\": \"BRCA1\", \"species\": \"Homo sapiens\"}}]",
+        "+[{\"name\": \"get_protein_sequence\", \"input\": {\"gene\": \"BRCA1\"}}]"
       ],
       "baseline_tools": [
         {
-          "name": "get_boiling_melting_points",
-          "input": "{\"sea_level\": 5000, \"substance\": \"water\"}",
+          "name": "get_protein_sequence",
+          "input": "{\"gene\": \"BRCA1\", \"species\": \"Homo sapiens\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -514,37 +356,37 @@
       ],
       "candidate_tools": [
         {
-          "name": "get_boiling_melting_points",
-          "input": "{\"sea_level\": 5000, \"substance\": \"water\"}",
+          "name": "get_protein_sequence",
+          "input": "{\"gene\": \"BRCA1\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
           "duration_ms": 0.0
         }
       ],
-      "tools_changed": false,
+      "tools_changed": true,
       "new_failed_checks": [],
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_48",
+      "case_id": "bfcl-simple_python_56",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_density\", \"input\": {\"mass\": 45, \"volume\": 15}}]",
-      "candidate_output": "[{\"name\": \"calculate_density\", \"input\": {\"mass\": 45, \"unit\": \"kg/m³\", \"volume\": 15}}]",
+      "baseline_output": "[{\"name\": \"cellbio_get_proteins\", \"input\": {\"cell_compartment\": \"plasma membrane\", \"include_description\": false}}]",
+      "candidate_output": "[{\"name\": \"cellbio_get_proteins\", \"input\": {\"cell_compartment\": \"plasma membrane\"}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_density\", \"input\": {\"mass\": 45, \"volume\": 15}}]",
-        "+[{\"name\": \"calculate_density\", \"input\": {\"mass\": 45, \"unit\": \"kg/m³\", \"volume\": 15}}]"
+        "-[{\"name\": \"cellbio_get_proteins\", \"input\": {\"cell_compartment\": \"plasma membrane\", \"include_description\": false}}]",
+        "+[{\"name\": \"cellbio_get_proteins\", \"input\": {\"cell_compartment\": \"plasma membrane\"}}]"
       ],
       "baseline_tools": [
         {
-          "name": "calculate_density",
-          "input": "{\"mass\": 45, \"volume\": 15}",
+          "name": "cellbio_get_proteins",
+          "input": "{\"cell_compartment\": \"plasma membrane\", \"include_description\": false}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -553,8 +395,8 @@
       ],
       "candidate_tools": [
         {
-          "name": "calculate_density",
-          "input": "{\"mass\": 45, \"unit\": \"kg/m³\", \"volume\": 15}",
+          "name": "cellbio_get_proteins",
+          "input": "{\"cell_compartment\": \"plasma membrane\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -570,20 +412,20 @@
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"calculate_cell_density\", \"input\": {\"calibration_factor\": 1000000000, \"dilution\": 5, \"optical_density\": 0.6}}]",
-      "candidate_output": "[{\"name\": \"calculate_cell_density\", \"input\": {\"optical_density\": 0.6, \"dilution\": 5}}]",
+      "baseline_output": "[{\"name\": \"calculate_cell_density\", \"input\": {\"optical_density\": 0.6, \"dilution\": 5}}]",
+      "candidate_output": "[{\"name\": \"calculate_cell_density\", \"input\": {\"dilution\": 5, \"optical_density\": 0.6}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"calculate_cell_density\", \"input\": {\"calibration_factor\": 1000000000, \"dilution\": 5, \"optical_density\": 0.6}}]",
-        "+[{\"name\": \"calculate_cell_density\", \"input\": {\"optical_density\": 0.6, \"dilution\": 5}}]"
+        "-[{\"name\": \"calculate_cell_density\", \"input\": {\"optical_density\": 0.6, \"dilution\": 5}}]",
+        "+[{\"name\": \"calculate_cell_density\", \"input\": {\"dilution\": 5, \"optical_density\": 0.6}}]"
       ],
       "baseline_tools": [
         {
           "name": "calculate_cell_density",
-          "input": "{\"calibration_factor\": 1000000000, \"dilution\": 5, \"optical_density\": 0.6}",
+          "input": "{\"dilution\": 5, \"optical_density\": 0.6}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -600,29 +442,29 @@
           "duration_ms": 0.0
         }
       ],
-      "tools_changed": true,
+      "tools_changed": false,
       "new_failed_checks": [],
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_58",
-      "direction": "regressed",
+      "case_id": "bfcl-simple_python_63",
+      "direction": "changed",
       "hard_pass_before": true,
-      "hard_pass_after": false,
-      "baseline_output": "[{\"name\": \"cell_biology_function_lookup\", \"input\": {\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": true}}]",
-      "candidate_output": "[{\"name\": \"cell_biology_function_lookup\", \"input\": {\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": false}}]",
+      "hard_pass_after": true,
+      "baseline_output": "[{\"name\": \"genetics_calculate_similarity\", \"input\": {\"format\": \"percentage\", \"species1\": \"human\", \"species2\": \"chimp\"}}]",
+      "candidate_output": "[{\"name\": \"genetics_calculate_similarity\", \"input\": {\"species1\": \"human\", \"species2\": \"chimp\"}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"cell_biology_function_lookup\", \"input\": {\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": true}}]",
-        "+[{\"name\": \"cell_biology_function_lookup\", \"input\": {\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": false}}]"
+        "-[{\"name\": \"genetics_calculate_similarity\", \"input\": {\"format\": \"percentage\", \"species1\": \"human\", \"species2\": \"chimp\"}}]",
+        "+[{\"name\": \"genetics_calculate_similarity\", \"input\": {\"species1\": \"human\", \"species2\": \"chimp\"}}]"
       ],
       "baseline_tools": [
         {
-          "name": "cell_biology_function_lookup",
-          "input": "{\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": true}",
+          "name": "genetics_calculate_similarity",
+          "input": "{\"format\": \"percentage\", \"species1\": \"human\", \"species2\": \"chimp\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -631,8 +473,8 @@
       ],
       "candidate_tools": [
         {
-          "name": "cell_biology_function_lookup",
-          "input": "{\"molecule\": \"ATP synthase\", \"organelle\": \"mitochondria\", \"specific_function\": false}",
+          "name": "genetics_calculate_similarity",
+          "input": "{\"species1\": \"human\", \"species2\": \"chimp\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -640,9 +482,7 @@
         }
       ],
       "tools_changed": true,
-      "new_failed_checks": [
-        "outcome/bfcl_exact_match"
-      ],
+      "new_failed_checks": [],
       "fixed_checks": []
     },
     {
@@ -685,24 +525,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_77",
+      "case_id": "bfcl-simple_python_74",
       "direction": "regressed",
       "hard_pass_before": true,
       "hard_pass_after": false,
-      "baseline_output": "[{\"name\": \"restaurant_find_nearby\", \"input\": {\"dietary_preference\": [\"Vegan\"], \"location\": \"Los Angeles, CA\"}}]",
-      "candidate_output": "[{\"name\": \"restaurant_find_nearby\", \"input\": {\"location\": \"Los Angeles\", \"dietary_preference\": [\"Vegan\"]}}]",
+      "baseline_output": "[{\"name\": \"calculate_bacteria_evolution_rate\", \"input\": {\"duplication_frequency\": 1, \"duration\": 6, \"start_population\": 5000}}]",
+      "candidate_output": "[{\"name\": \"calculate_bacteria_evolution_rate\", \"input\": {\"duplication_frequency\": 1, \"duration\": 6, \"generation_time\": 60, \"start_population\": 5000}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"restaurant_find_nearby\", \"input\": {\"dietary_preference\": [\"Vegan\"], \"location\": \"Los Angeles, CA\"}}]",
-        "+[{\"name\": \"restaurant_find_nearby\", \"input\": {\"location\": \"Los Angeles\", \"dietary_preference\": [\"Vegan\"]}}]"
+        "-[{\"name\": \"calculate_bacteria_evolution_rate\", \"input\": {\"duplication_frequency\": 1, \"duration\": 6, \"start_population\": 5000}}]",
+        "+[{\"name\": \"calculate_bacteria_evolution_rate\", \"input\": {\"duplication_frequency\": 1, \"duration\": 6, \"generation_time\": 60, \"start_population\": 5000}}]"
       ],
       "baseline_tools": [
         {
-          "name": "restaurant_find_nearby",
-          "input": "{\"dietary_preference\": [\"Vegan\"], \"location\": \"Los Angeles, CA\"}",
+          "name": "calculate_bacteria_evolution_rate",
+          "input": "{\"duplication_frequency\": 1, \"duration\": 6, \"start_population\": 5000}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -711,8 +551,8 @@
       ],
       "candidate_tools": [
         {
-          "name": "restaurant_find_nearby",
-          "input": "{\"dietary_preference\": [\"Vegan\"], \"location\": \"Los Angeles\"}",
+          "name": "calculate_bacteria_evolution_rate",
+          "input": "{\"duplication_frequency\": 1, \"duration\": 6, \"generation_time\": 60, \"start_population\": 5000}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -726,24 +566,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_80",
+      "case_id": "bfcl-simple_python_8",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"find_restaurants\", \"input\": {\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan, New York\", \"number\": 5}}]",
-      "candidate_output": "[{\"name\": \"find_restaurants\", \"input\": {\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan\", \"number\": 5}}]",
+      "baseline_output": "[{\"name\": \"geometry_area_circle\", \"input\": {\"radius\": 10, \"units\": \"meters\"}}]",
+      "candidate_output": "[{\"name\": \"geometry_area_circle\", \"input\": {\"radius\": 10}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"find_restaurants\", \"input\": {\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan, New York\", \"number\": 5}}]",
-        "+[{\"name\": \"find_restaurants\", \"input\": {\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan\", \"number\": 5}}]"
+        "-[{\"name\": \"geometry_area_circle\", \"input\": {\"radius\": 10, \"units\": \"meters\"}}]",
+        "+[{\"name\": \"geometry_area_circle\", \"input\": {\"radius\": 10}}]"
       ],
       "baseline_tools": [
         {
-          "name": "find_restaurants",
-          "input": "{\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan, New York\", \"number\": 5}",
+          "name": "geometry_area_circle",
+          "input": "{\"radius\": 10, \"units\": \"meters\"}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -752,8 +592,47 @@
       ],
       "candidate_tools": [
         {
-          "name": "find_restaurants",
-          "input": "{\"dietary_requirements\": [\"vegan\"], \"food_type\": \"Thai\", \"location\": \"Manhattan\", \"number\": 5}",
+          "name": "geometry_area_circle",
+          "input": "{\"radius\": 10}",
+          "output": "not executed",
+          "ok": true,
+          "status": "ok",
+          "duration_ms": 0.0
+        }
+      ],
+      "tools_changed": true,
+      "new_failed_checks": [],
+      "fixed_checks": []
+    },
+    {
+      "case_id": "bfcl-simple_python_84",
+      "direction": "changed",
+      "hard_pass_before": true,
+      "hard_pass_after": true,
+      "baseline_output": "[{\"name\": \"calculate_bmi\", \"input\": {\"height\": 180, \"weight\": 85}}]",
+      "candidate_output": "[{\"name\": \"calculate_bmi\", \"input\": {\"height\": 180, \"unit\": \"metric\", \"weight\": 85}}]",
+      "output_changed": true,
+      "output_diff": [
+        "--- baseline",
+        "+++ candidate",
+        "@@ -1 +1 @@",
+        "-[{\"name\": \"calculate_bmi\", \"input\": {\"height\": 180, \"weight\": 85}}]",
+        "+[{\"name\": \"calculate_bmi\", \"input\": {\"height\": 180, \"unit\": \"metric\", \"weight\": 85}}]"
+      ],
+      "baseline_tools": [
+        {
+          "name": "calculate_bmi",
+          "input": "{\"height\": 180, \"weight\": 85}",
+          "output": "not executed",
+          "ok": true,
+          "status": "ok",
+          "duration_ms": 0.0
+        }
+      ],
+      "candidate_tools": [
+        {
+          "name": "calculate_bmi",
+          "input": "{\"height\": 180, \"unit\": \"metric\", \"weight\": 85}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -769,15 +648,15 @@
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"db_fetch_records\", \"input\": {\"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}, \"database_name\": \"StudentDB\", \"table_name\": \"students\"}}]",
-      "candidate_output": "[{\"name\": \"db_fetch_records\", \"input\": {\"database_name\": \"StudentDB\", \"table_name\": \"students\", \"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}}}]",
+      "baseline_output": "[{\"name\": \"db_fetch_records\", \"input\": {\"database_name\": \"StudentDB\", \"table_name\": \"students\", \"conditions\": {\"school\": \"Bluebird High School\", \"department\": \"Science\"}}}]",
+      "candidate_output": "[{\"name\": \"db_fetch_records\", \"input\": {\"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}, \"database_name\": \"StudentDB\", \"table_name\": \"students\"}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"db_fetch_records\", \"input\": {\"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}, \"database_name\": \"StudentDB\", \"table_name\": \"students\"}}]",
-        "+[{\"name\": \"db_fetch_records\", \"input\": {\"database_name\": \"StudentDB\", \"table_name\": \"students\", \"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}}}]"
+        "-[{\"name\": \"db_fetch_records\", \"input\": {\"database_name\": \"StudentDB\", \"table_name\": \"students\", \"conditions\": {\"school\": \"Bluebird High School\", \"department\": \"Science\"}}}]",
+        "+[{\"name\": \"db_fetch_records\", \"input\": {\"conditions\": {\"department\": \"Science\", \"school\": \"Bluebird High School\"}, \"database_name\": \"StudentDB\", \"table_name\": \"students\"}}]"
       ],
       "baseline_tools": [
         {
@@ -804,24 +683,24 @@
       "fixed_checks": []
     },
     {
-      "case_id": "bfcl-simple_python_94",
+      "case_id": "bfcl-simple_python_98",
       "direction": "changed",
       "hard_pass_before": true,
       "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"update_user_info\", \"input\": {\"user_id\": 43523, \"update_info\": {\"name\": \"John Doe\", \"email\": \"johndoe@email.com\"}}}]",
-      "candidate_output": "[{\"name\": \"update_user_info\", \"input\": {\"update_info\": {\"name\": \"John Doe\", \"email\": \"johndoe@email.com\"}, \"user_id\": 43523}}]",
+      "baseline_output": "[{\"name\": \"calculate_clock_angle\", \"input\": {\"hours\": 6, \"minutes\": 30, \"round_to\": 2}}]",
+      "candidate_output": "[{\"name\": \"calculate_clock_angle\", \"input\": {\"hours\": 6, \"minutes\": 30}}]",
       "output_changed": true,
       "output_diff": [
         "--- baseline",
         "+++ candidate",
         "@@ -1 +1 @@",
-        "-[{\"name\": \"update_user_info\", \"input\": {\"user_id\": 43523, \"update_info\": {\"name\": \"John Doe\", \"email\": \"johndoe@email.com\"}}}]",
-        "+[{\"name\": \"update_user_info\", \"input\": {\"update_info\": {\"name\": \"John Doe\", \"email\": \"johndoe@email.com\"}, \"user_id\": 43523}}]"
+        "-[{\"name\": \"calculate_clock_angle\", \"input\": {\"hours\": 6, \"minutes\": 30, \"round_to\": 2}}]",
+        "+[{\"name\": \"calculate_clock_angle\", \"input\": {\"hours\": 6, \"minutes\": 30}}]"
       ],
       "baseline_tools": [
         {
-          "name": "update_user_info",
-          "input": "{\"update_info\": {\"email\": \"johndoe@email.com\", \"name\": \"John Doe\"}, \"user_id\": 43523}",
+          "name": "calculate_clock_angle",
+          "input": "{\"hours\": 6, \"minutes\": 30, \"round_to\": 2}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
@@ -830,69 +709,28 @@
       ],
       "candidate_tools": [
         {
-          "name": "update_user_info",
-          "input": "{\"update_info\": {\"email\": \"johndoe@email.com\", \"name\": \"John Doe\"}, \"user_id\": 43523}",
+          "name": "calculate_clock_angle",
+          "input": "{\"hours\": 6, \"minutes\": 30}",
           "output": "not executed",
           "ok": true,
           "status": "ok",
           "duration_ms": 0.0
         }
       ],
-      "tools_changed": false,
-      "new_failed_checks": [],
-      "fixed_checks": []
-    },
-    {
-      "case_id": "bfcl-simple_python_96",
-      "direction": "changed",
-      "hard_pass_before": true,
-      "hard_pass_after": true,
-      "baseline_output": "[{\"name\": \"database_query\", \"input\": {\"table\": \"user\", \"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}]}}]",
-      "candidate_output": "[{\"name\": \"database_query\", \"input\": {\"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}], \"table\": \"user\"}}]",
-      "output_changed": true,
-      "output_diff": [
-        "--- baseline",
-        "+++ candidate",
-        "@@ -1 +1 @@",
-        "-[{\"name\": \"database_query\", \"input\": {\"table\": \"user\", \"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}]}}]",
-        "+[{\"name\": \"database_query\", \"input\": {\"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}], \"table\": \"user\"}}]"
-      ],
-      "baseline_tools": [
-        {
-          "name": "database_query",
-          "input": "{\"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}], \"table\": \"user\"}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "candidate_tools": [
-        {
-          "name": "database_query",
-          "input": "{\"conditions\": [{\"field\": \"age\", \"operation\": \">\", \"value\": \"25\"}, {\"field\": \"job\", \"operation\": \"=\", \"value\": \"engineer\"}], \"table\": \"user\"}",
-          "output": "not executed",
-          "ok": true,
-          "status": "ok",
-          "duration_ms": 0.0
-        }
-      ],
-      "tools_changed": false,
+      "tools_changed": true,
       "new_failed_checks": [],
       "fixed_checks": []
     }
   ],
   "regressions": [
-    "bfcl-simple_python_58",
-    "bfcl-simple_python_77"
+    "bfcl-simple_python_74"
   ],
   "improvements": [
-    "bfcl-simple_python_0",
     "bfcl-simple_python_40"
   ],
   "added": [],
   "removed": [],
-  "unchanged": 96,
+  "unchanged": 98,
   "dataset": {
     "baseline_digest": "d4de2964d58241d22c87c5d03a7b6ee6180c8f9dd4629785289b94360160c32f",
     "candidate_digest": "d4de2964d58241d22c87c5d03a7b6ee6180c8f9dd4629785289b94360160c32f",
@@ -901,14 +739,6 @@
   },
   "reasons": {
     "improved": [
-      {
-        "type": "case",
-        "case_id": "bfcl-simple_python_0",
-        "checks_fixed": [
-          "outcome/bfcl_exact_match"
-        ],
-        "detail": "修复失败检查：outcome/bfcl_exact_match"
-      },
       {
         "type": "case",
         "case_id": "bfcl-simple_python_40",
@@ -921,34 +751,16 @@
         "type": "metric",
         "metric": "p95_latency_ms",
         "label": "P95 延迟",
-        "before": 3255.1,
-        "after": 2958.79,
-        "delta": -296.31,
-        "detail": "P95 延迟 3255 ms → 2959 ms"
-      },
-      {
-        "type": "metric",
-        "metric": "avg_tokens",
-        "label": "平均 Token",
-        "before": 512.5,
-        "after": 321.57,
-        "delta": -190.93,
-        "detail": "平均 Token 512.5 → 321.6"
-      },
-      {
-        "type": "metric",
-        "metric": "avg_cost",
-        "label": "平均成本",
-        "before": 0.000128,
-        "after": 9.8e-05,
-        "delta": -3e-05,
-        "detail": "平均成本 0.0001 → 0.0001"
+        "before": 3938.4,
+        "after": 3683.53,
+        "delta": -254.87,
+        "detail": "P95 延迟 3938 ms → 3684 ms"
       }
     ],
     "regressed": [
       {
         "type": "case",
-        "case_id": "bfcl-simple_python_58",
+        "case_id": "bfcl-simple_python_74",
         "new_failed_checks": [
           {
             "name": "outcome/bfcl_exact_match",
@@ -959,16 +771,22 @@
         "detail": "新增失败检查：outcome/bfcl_exact_match"
       },
       {
-        "type": "case",
-        "case_id": "bfcl-simple_python_77",
-        "new_failed_checks": [
-          {
-            "name": "outcome/bfcl_exact_match",
-            "message": "BFCL function call does not match ground truth"
-          }
-        ],
-        "persisting_failed_checks": [],
-        "detail": "新增失败检查：outcome/bfcl_exact_match"
+        "type": "metric",
+        "metric": "avg_tokens",
+        "label": "平均 Token",
+        "before": 528.88,
+        "after": 574.63,
+        "delta": 45.75,
+        "detail": "平均 Token 528.9 → 574.6"
+      },
+      {
+        "type": "metric",
+        "metric": "avg_cost",
+        "label": "平均成本",
+        "before": 0.000133,
+        "after": 0.000138,
+        "delta": 5e-06,
+        "detail": "平均成本 0.0001 → 0.0001"
       }
     ]
   }

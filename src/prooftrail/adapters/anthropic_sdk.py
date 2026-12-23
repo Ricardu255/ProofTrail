@@ -137,9 +137,17 @@ class AnthropicToolAgent:
                 response = client.messages.create(**request)
             duration_ms = (time.perf_counter() - started) * 1000
             usage = getattr(response, "usage", None)
+            input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+            output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+            cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+            cache_creation = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
             tokens = {
-                "prompt_tokens": int(getattr(usage, "input_tokens", 0) or 0),
-                "completion_tokens": int(getattr(usage, "output_tokens", 0) or 0),
+                # Total processed input tokens (uncached + cache read + cache write).
+                "prompt_tokens": input_tokens + cache_read + cache_creation,
+                "completion_tokens": output_tokens,
+                "input_tokens": input_tokens,
+                "cache_read_input_tokens": cache_read,
+                "cache_creation_input_tokens": cache_creation,
             }
             content = list(getattr(response, "content", None) or [])
             text_parts: list[str] = []

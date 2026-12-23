@@ -82,7 +82,9 @@ def test_anthropic_agent_captures_tool_use_and_fallback_request():
         [{"name": "get_weather", "input": {"city": "Paris"}}], ensure_ascii=False
     )
     assert trace.events[0].module == "LLM"
-    assert trace.events[0].tokens == {"prompt_tokens": 100, "completion_tokens": 20}
+    assert trace.events[0].tokens["prompt_tokens"] == 100
+    assert trace.events[0].tokens["completion_tokens"] == 20
+    assert trace.events[0].tokens["cache_read_input_tokens"] == 0
     assert trace.events[1].is_tool
     assert trace.events[1].tool_name == "get_weather"
     assert trace.events[1].fields["tool_input"] == {"city": "Paris"}
@@ -172,3 +174,29 @@ def test_build_anthropic_adapter_uses_tools_provider_and_extra_checks():
     assert seen == ["c"]
     assert adapter.read_trace(handle, EvalCase(case_id="c")).tool_calls()[0].tool_name == "search"
     assert adapter.extra_checks is None
+
+
+def test_anthropic_agent_records_cache_tokens_in_prompt_total():
+    usage = SimpleNamespace(
+        input_tokens=100,
+        output_tokens=20,
+        cache_read_input_tokens=300,
+        cache_creation_input_tokens=50,
+    )
+    response = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text="ok")],
+        stop_reason="end_turn",
+        usage=usage,
+        _request_id="req",
+    )
+    client = SimpleNamespace(
+        beta=SimpleNamespace(messages=FakeBetaMessages([response])),
+        messages=FakeMessages([]),
+    )
+    agent = AnthropicToolAgent(client=client)
+    trace = agent.read_trace(agent.call_agent(EvalCase(case_id="c", input="x"), _ctx()), EvalCase(case_id="c"))
+    tokens = trace.events[0].tokens
+    assert tokens["prompt_tokens"] == 450
+    assert tokens["completion_tokens"] == 20
+    assert tokens["cache_read_input_tokens"] == 300
+    assert tokens["cache_creation_input_tokens"] == 50

@@ -126,11 +126,12 @@ docker compose up --build
 
 | 版本 | 通过率 | 平均 Token | 总成本 | P95 延迟 |
 | --- | ---: | ---: | ---: | ---: |
-| baseline prompt | 96/100 (96.0%) | 512.5 | $0.0128 | 3255 ms |
-| strict prompt | 96/100 (96.0%) | 321.6 | $0.0098 | 2959 ms |
+| baseline prompt | 97/100 (97.0%) | 528.9 | $0.0133 | 3938 ms |
+| strict prompt | 97/100 (97.0%) | 574.6 | $0.0138 | 3684 ms |
 
-- 配对差值 `+0.0%`，95% CI `[-4.0%, +4.0%]`，McNemar `p=1.0`（不显著）；strict 节省 **37.3%** Token、**23.1%** 成本
-- 2 个改善用例、2 个退化用例；框架因存在退化用例保守判为 `regressed`，统计层面无显著质量差异
+- 配对差值 `+0.0%`，95% CI `[-3.0%, +3.0%]`，McNemar `p=1.0`（不显著）；strict 平均 Token **+8.6%**、成本 **+4.1%**（含 cache token 统计）
+- 改善 1 条（`simple_python_40`）、退化 1 条（`simple_python_74`）；严格 Prompt 在该子集无准确率收益
+- 注：早期一次“省 37% Token”是只统计未缓存 input token 的记账假象；已改为统计 `input + cache_read + cache_creation` 后重跑
 - 详见 [benchmarks/bfcl/README.md](benchmarks/bfcl/README.md) 与 `benchmarks/bfcl/results/comparison.md`
 
 ## 快速开始
