@@ -168,7 +168,7 @@ cat .prooftrail/runs/<run_id>/report.md
 prooftrail serve
 ```
 
-`prooftrail serve` 默认监听 `127.0.0.1:8787` 并自动打开浏览器（FastAPI + Pydantic 实现，OpenAPI 文档在 `/docs`），可用 `--host --port --no-open --output --db` 调整。
+`prooftrail serve` 默认监听 `127.0.0.1:8787` 并自动打开浏览器（FastAPI + Pydantic 实现，OpenAPI 文档在 `/docs`），可用 `--host --port --no-open --output --db` 调整。界面会在本机执行提交的 Agent 文件路径，只适合本地使用，不要把 `--host` 暴露到公网。
 
 其他常用命令：
 
@@ -249,6 +249,8 @@ def respond(text):
 ```
 
 需要自定义规则时用 `simple_adapter`：
+
+如果用例声明了 `metadata.final_state`，在返回 dict 中加 `"state": {...}` 作为最终环境快照；`simple_adapter` 会把它交给状态层做硬断言。
 
 ```python
 from prooftrail import Rule
@@ -487,6 +489,7 @@ prooftrail run \
       "expected_tool_calls": ["read_file", "calc_revenue"]
     },
     "semantic_evaluators": ["answer_relevance", "reference_correctness"],
+    "final_state": {"order": {"id": "SO1001", "refunded": true}, "tickets": []},
     "trace": ["..."],
     "final_answer": "..."
   }
@@ -495,6 +498,7 @@ prooftrail run \
 
 - `id` 必填且在测试集内唯一；`expected` / `metadata` 必须是对象。
 - `metadata.trace` / `final_answer` 仅回放适配器使用；真实适配器不需要。
+- `metadata.final_state` 声明环境终态期望：adapter 通过 `read_state(handle, case)` 返回状态快照（`simple_adapter` 取返回 dict 的 `state` 字段）；mapping 按递归子集匹配、list 需等长逐项匹配、scalar 相等。未提供 `read_state` 却声明 `final_state` 会硬失败。
 - 未知的 `tool_behavior` 字段、非法数值类型会在评测前直接报错，而不是静默忽略。
 - `Rule.actual` 使用点路径读取 `NormalizedTrace.as_mapping()`，例如 `final_output`、`fields.route`、`events.0.status`。
 

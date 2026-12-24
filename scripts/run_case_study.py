@@ -94,9 +94,20 @@ def main() -> int:
 
     runs_dir = args.runs_dir.resolve()
     results_dir = args.results_dir.resolve()
-    if runs_dir.exists():
-        shutil.rmtree(runs_dir)
-    runs_dir.mkdir(parents=True)
+    protected = {ROOT, Path.home().resolve(), Path.cwd().resolve(), Path(runs_dir.anchor)}
+    if runs_dir in protected or runs_dir in ROOT.parents:
+        raise SystemExit(f"refusing unsafe --runs-dir: {runs_dir}")
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    for stale in (
+        runs_dir / "runs",
+        runs_dir / "evaluation.db",
+        runs_dir / "evaluation.db-wal",
+        runs_dir / "evaluation.db-shm",
+    ):
+        if stale.is_dir():
+            shutil.rmtree(stale)
+        elif stale.exists():
+            stale.unlink()
     results_dir.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
