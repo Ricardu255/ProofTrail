@@ -49,37 +49,47 @@ ProofTrail 解决一个具体问题：**上线前怎样知道 Agent 变差了、
 
 ```mermaid
 flowchart LR
-    subgraph Domain["领域适配层"]
-        A[call_agent] --> B[read_trace]
-        B --> C[NormalizedTrace / TraceEvent]
-        D[hard_gates / soft_quality Rules]
+    subgraph Input["输入与适配层 adapters/"]
+        CASE["EvalCase<br/>input / expected / metadata"] --> A["call_agent"]
+        A --> B["read_trace"]
+        B --> C["NormalizedTrace / TraceEvent"]
+        A --> RS["read_state"]
+        RULES["hard_gates / soft_quality / extra_checks"]
+        META["metadata<br/>tool_behavior / system_constraints / final_state"]
     end
 
-    subgraph Core["核心评测层"]
-        C --> E[structure checks]
-        C --> F[behavior & tool checks]
-        C --> G[consistency checks]
-        D --> E
-        E --> H[CaseResult / CheckResult]
-        F --> H
-        G --> H
-        C -.-> S[semantic evaluators<br/>advisory only]
+    subgraph Core["核心评测层（纯函数，无 I/O）"]
+        C --> ST1["structure checks"]
+        C --> BH["behavior · tool · feedback checks"]
+        C --> CON["consistency checks"]
+        RS --> SC["state checks"]
+        RULES --> ST1
+        META --> BH
+        META --> SC
+        C -.-> SEM["semantic evaluators<br/>advisory only"]
+        ST1 --> RES["CaseResult / CheckResult"]
+        BH --> RES
+        CON --> RES
+        SC --> RES
     end
 
     subgraph Runtime["执行与存储"]
-        R[EvaluationEngine<br/>bounded concurrency / retries / timeout] --> H
-        H --> ST[(SQLite WAL<br/>runs / case_results / run_cases)]
+        ENGINE["EvaluationEngine<br/>concurrency · retries · timeout · resume"]
+        ENGINE --> A
+        ENGINE -. runs .-> C
+        RES --> DB["SQLite WAL<br/>runs / case_results / run_cases / reviews"]
     end
 
-    subgraph Output["输出层"]
-        ST --> M[metrics: Wilson, pass@k, P95, tokens/cost]
-        M --> J[results.json · 事实源]
-        J --> MD[report.md]
-        J --> CMP[compare / baseline diff]
+    subgraph Output["指标与输出"]
+        RES --> MET["metrics: Wilson · pass@k · P95 · tokens/cost"]
+        MET --> JSON["results.json · 事实源"]
+        DB --> JSON
+        JSON --> REPORT["report.md / report.html / OTLP / review_queue"]
+        JSON --> CMP["compare / policy gate"]
     end
 ```
 
-依赖方向：`cli → engine → (rules, behavior, semantic, metrics, store)`；`models` 位于最底层；judge/check 是纯函数，报告只消费结构化结果。
+依赖方向：`cli → engine → (rules, state, behavior, semantic, metrics, store)`；`models` 位于最底层；judge/check 是纯函数，报告只消费结构化结果。
 
 ## 安装
 
@@ -550,7 +560,7 @@ MIT License，详见 [LICENSE](LICENSE)。
 
 ## 设计边界与非目标
 
-- **不是**通用 LLM 对话质量打分器：领域语义由适配器声明，核心只做结构/行为/一致性判定。
+- **不是**通用 LLM 对话质量打分器：领域语义由适配器声明，核心只做结构/状态/行为/一致性判定。
 - LLM 评判不参与硬门禁；模型不稳定或调用失败只会记录在 `llm_review` 中，不会改变发布结论。
 - 超时通过守护线程实现“不再等待”，无法强杀已阻塞的线程；需要强隔离时应把适配器放入独立进程或容器（后续扩展方向）。
 - 不内置自动 Prompt 演化、容器沙箱、Git diff 选测试等偏重的能力，保持核心可读、可测试、可复现。
@@ -559,9 +569,9 @@ MIT License，详见 [LICENSE](LICENSE)。
 
 ```
 src/prooftrail/
-├── models.py        # 不可变数据模型：EvalCase / TraceEvent / NormalizedTrace / Rule / CheckResult / CaseResult
+├── models.py        # 不可变数据模型：EvalCase / TraceEvent / NormalizedTrace / Rule / CheckResult / CaseResult / ProjectAdapter
 ├── datasets.py      # 测试集加载校验、manifest SHA-256、adapter 动态加载
-├── adapters/        # 适配器边界：mock 回放、OpenAI function-calling、示例
+├── adapters/        # 适配器边界：mock 回放、simple_adapter、OpenAI function-calling、Anthropic SDK 工具循环
 ├── rules.py         # Rule DSL + 结构层检查
 ├── state.py         # 状态层：metadata.final_state 环境终态断言
 ├── behavior.py      # 行为层 + 工具调用预设 + 反馈层
@@ -579,20 +589,23 @@ src/prooftrail/
 ├── metrics.py       # Wilson CI、pass@k、延迟/成本/工具指标、配对统计与基线对比
 ├── report.py        # results.json + report.md + HTML + OTLP + review_queue
 ├── html_report.py   # 自包含 HTML 仪表盘渲染（内联 CSS/JS，零外部依赖）
-├── webui.py         # FastAPI + Pydantic 本地评测 API 与静态页面服务
-└── cli.py           # run / release / compare / gate / review / export / validate / runs / report / serve
+├── webui.py         # FastAPI + Pydantic 本地评测 API 与静态产物服务
+├── webui_page.py    # Web 评测台页面（单文件内联 HTML/CSS/JS，无外部依赖）
+└── cli.py           # run / release / compare / gate / review / export / export-eval / validate / review-stats / runs / report / serve
 alembic.ini · migrations/   # Alembic 迁移配置与初始 schema
 Dockerfile · docker-compose.yml  # Postgres 16 + Prooftrail Web 部署示例
 benchmarks/bfcl/   # BFCL simple_python 前 100 条用例与基准脚本
+evidence/          # verify_evidence.py 生成的可复现证据 JSON
 examples/
-├── adapters/        # replay_adapter.py / echo_adapter.py
-├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / echo.jsonl
+├── adapters/        # replay_adapter.py / echo_adapter.py / minimal_adapter.py
+├── agents/          # simple_agent.py / tool_demo_agent.py
+├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / minimal.jsonl / echo.jsonl
 ├── case_study/      # 离线售后 Agent 案例：agents/ adapters/ cases.json stability_cases.json policy.json results/
 ├── policy.json      # 阈值与分场景门禁示例
 ├── policy-regression.json
 └── pricing.json
 tests/               # unit/ + integration/（test_case_study.py 锁定案例数字）
-scripts/verify_evidence.py · scripts/run_case_study.py
+scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases.py / run_bfcl_benchmark.py
 ```
 
 ## 扩展点
