@@ -45,10 +45,12 @@ def _find_demo_report() -> Path | None:
 
 
 _BACK_LINK_HTML = (
-    '<a href="/" style="position:fixed;right:20px;bottom:20px;z-index:99;'
-    "background:#2b6f5c;color:#fdfbf5;text-decoration:none;font-weight:600;"
-    "font-size:15.5px;padding:10px 18px;border-radius:999px;"
-    'box-shadow:0 6px 20px rgba(31,89,72,.25)">← 返回评测台</a>'
+    '<a href="/" style="position:fixed;right:22px;bottom:22px;z-index:99;'
+    "background:linear-gradient(135deg,#5b78ff,#7a5cff);color:#fff;text-decoration:none;"
+    "font-family:'JetBrains Mono','Cascadia Code',monospace;font-weight:600;"
+    "font-size:12px;letter-spacing:.08em;padding:11px 18px;border-radius:10px;"
+    "border:1px solid rgba(180,189,255,.45);"
+    'box-shadow:0 10px 30px rgba(79,108,255,.35)">← 返回评测台</a>'
 )
 
 

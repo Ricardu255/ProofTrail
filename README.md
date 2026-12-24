@@ -34,8 +34,8 @@ ProofTrail 解决一个具体问题：**上线前怎样知道 Agent 变差了、
 - **主流评测指标**（详见下方指标表）：任务成功率 + Wilson 95% 置信区间、多次采样通过率（至少一次通过 / 全部通过）、工具调用精确匹配、延迟 P50/P95、Token 与成本、维度通过率、trial 一致性、LLM-as-judge 建议指标。
 - **执行完整性**：有界并发（2×workers 在途窗口）、单 case 超时、重试、执行异常转硬失败、`trace_id` 全局唯一校验、SQLite WAL 分批持久化、规范化 case manifest SHA-256、断点恢复（拒绝配置/数据集变化，允许追加新 case）。
 - **门禁流程**：`release` 顺序执行 regression → smoke → full，任一硬门禁失败立即停止。
-- **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——核心指标卡片、策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。纸白底色（非纯白）、页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
-- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的浏览器界面，默认填入一个包含多次工具调用与步骤/Token 的示例；也可以直接改成自己的 Agent、任务和工具检查条件，结果区会列出每次工具调用的输入输出、断言结果并内嵌完整报告。连续运行两次后，页面会自动与上一次运行对比，给出「变好 / 变差 / 好坏参半 / 持平」、配对统计置信度、稳定性/flaky 变化、变好/变差原因和用例输出/工具差异。
+- **可读的可视化报告**：`report.html` 是零外部依赖的自包含仪表盘——Hermes 风格深海军蓝配色（电光蓝主色 + 余烬橙点缀）、Oswald / Mona Sans / JetBrains Mono 字体栈、细网格与噪点质感；左侧边栏导航（总览 / 用例明细 / 维度与场景 / 策略门禁 / 语义建议）+ 右侧内容区，总览采用 bento 网格（任务成功率大卡 + 指标卡 + 右侧「需要关注」纵栏），包含策略门禁、维度进度条、场景统计、失败/告警提示、用例明细（支持按状态筛选与搜索、展开查看检查详情和最终输出）。页面切换淡入淡出与悬停过渡、16px 基准字号、响应式布局，示例见 [docs/demo-report.html](docs/demo-report.html)。
+- **本地 Web 评测台**：`prooftrail serve` 启动仅监听 `127.0.0.1` 的 Hermes 风格双栏工作台：左侧边栏（运行配置 / 结果工作台 / 示例报告）+ 顶部标题区 + 左「评估编排」/ 右「结果工作台」两栏；默认填入一个包含多次工具调用与步骤/Token 的示例，也可以直接改成自己的 Agent、任务和工具检查条件。结果区按标签页组织（概览 / 版本对比 / 工具调用 / 检查项 / 执行步骤 / 内嵌报告），工具调用以输入/输出卡片展示、断言以标签列出；连续运行两次后自动与上一版本对比，给出「变好 / 变差 / 好坏参半 / 持平」、配对统计置信度、稳定性/flaky 变化、变好/变差原因和用例输出/工具差异。
 - **版本对比证据链**：`compare` 输出 verdict、配对差值 95% CI（bootstrap）和精确 McNemar p 值、数据集摘要校验、维度/指标/检查项原因、逐用例输出与工具调用 diff、多 trial 稳定性对比（pass@k / pass@all@k / flaky 用例）；`--require-same-dataset` 可强制执行同数据集门禁。
 - **数据库与接口**：结果存储使用 SQLAlchemy 2.0 + Alembic 迁移，默认 SQLite WAL，可通过 `PROOFTRAIL_DATABASE_URL` 切换 PostgreSQL（`docker compose up` 提供 Postgres + 服务）；本地 Web API 使用 FastAPI + Pydantic，自动提供 OpenAPI `/docs`。
 - **生态对接**：运行产物自动导出 OpenTelemetry OTLP JSON（`traces.otlp.json`，`gen_ai.*` 语义约定）；支持导出 Ragas / DeepEval 兼容 JSONL；可选 Anthropic SDK / OpenAI function-calling 适配器与 BFCL 数据集脚本。
@@ -47,7 +47,7 @@ ProofTrail 解决一个具体问题：**上线前怎样知道 Agent 变差了、
 
 [![ProofTrail 用例明细页](docs/demo-report-cases.png)](docs/demo-report.html#cases)
 
-点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）。页面顶部有导航栏，按功能分为「总览 / 用例明细 / 维度与场景 / 策略门禁 / 语义建议」五个页面，切换无需刷新；用例明细支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
+点击图片可打开可交互的 HTML 示例（[docs/demo-report.html](docs/demo-report.html)）。页面采用左侧边栏导航，按功能分为「总览 / 用例明细 / 维度与场景 / 策略门禁 / 语义建议」五个页面，切换无需刷新；总览为 bento 仪表盘（右侧「需要关注」纵栏），用例明细支持按「未通过 / 有告警」筛选、搜索用例、展开查看检查明细与最终输出。每次运行 `prooftrail run` / `release` / `report` 都会生成同样风格的自包含 `report.html`。
 
 本地 Web 评测台（运行 `prooftrail serve` 后访问 `http://127.0.0.1:8787`）：
 
