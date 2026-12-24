@@ -286,7 +286,6 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--bg-deep)}
     <nav class="side-nav" aria-label="控制台导航">
       <a class="side-link active" href="#config-panel"><span class="side-num">01</span>运行配置</a>
       <a class="side-link" href="#result-panel"><span class="side-num">02</span>结果工作台</a>
-      <a class="side-link" href="/demo-report.html" target="_blank" rel="noopener"><span class="side-num">↗</span>示例报告</a>
     </nav>
     <div class="side-note">
       <div class="side-label">Local session</div>

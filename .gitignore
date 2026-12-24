@@ -12,3 +12,6 @@ dist/
 build/
 
 .tmp-bfcl/
+
+# local-only docs (not published)
+docs/

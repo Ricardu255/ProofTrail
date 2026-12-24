@@ -33,33 +33,6 @@ _CONTENT_TYPES = {
 }
 
 
-def _find_demo_report() -> Path | None:
-    candidates = [
-        Path("docs/demo-report.html"),
-        Path(__file__).resolve().parents[2] / "docs" / "demo-report.html",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-_BACK_LINK_HTML = (
-    '<a href="/" style="position:fixed;right:22px;bottom:22px;z-index:99;'
-    "background:linear-gradient(135deg,#5b78ff,#7a5cff);color:#fff;text-decoration:none;"
-    "font-family:'JetBrains Mono','Cascadia Code',monospace;font-weight:600;"
-    "font-size:12px;letter-spacing:.08em;padding:11px 18px;border-radius:10px;"
-    "border:1px solid rgba(180,189,255,.45);"
-    'box-shadow:0 10px 30px rgba(79,108,255,.35)">← 返回评测台</a>'
-)
-
-
-def _inject_back_to_ui(page: str) -> str:
-    if "</body>" in page:
-        return page.replace("</body>", _BACK_LINK_HTML + "</body>", 1)
-    return page + _BACK_LINK_HTML
-
-
 def render_ui() -> str:
     return UI_HTML
 
@@ -117,13 +90,6 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
         return HTMLResponse(content=render_ui())
-
-    @app.get("/demo-report.html", response_class=HTMLResponse)
-    def demo_report() -> HTMLResponse:
-        demo = _find_demo_report()
-        if demo is None:
-            raise HTTPException(status_code=404, detail="not found")
-        return HTMLResponse(content=_inject_back_to_ui(demo.read_text(encoding="utf-8")))
 
     @app.get("/runs/{file_path:path}")
     def run_artifact(file_path: str) -> Response:

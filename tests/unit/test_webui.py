@@ -66,12 +66,8 @@ def test_ui_index_and_static_report(client):
     status, body = _get(client, "/")
     assert status == 200
     assert "Agent 评测" in body.decode("utf-8")
-    demo_status, demo_body = _get(client, "/demo-report.html")
-    assert demo_status == 200
-    demo_html = demo_body.decode("utf-8")
-    assert "评测结果总览" in demo_html
-    assert "返回评测台" in demo_html
-    assert 'href="/"' in demo_html
+    demo_status, _ = _get(client, "/demo-report.html")
+    assert demo_status == 404
 
 
 def test_ui_api_run_and_report_serving(client):
