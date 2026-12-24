@@ -24,6 +24,7 @@ from .models import (
 )
 from .rules import structure_checks
 from .semantic import JsonReviewer, diagnose_failure, evaluate_semantics
+from .state import state_checks
 from .store import ResultStore
 
 _DEFAULT_BATCH_SIZE = 32
@@ -275,12 +276,19 @@ class EvaluationEngine:
             if type(trials) is not int or trials < 1:
                 raise ValueError(f"case {case.case_id}: metadata.trials must be a positive integer")
             traces: list[NormalizedTrace] = []
+            states: list[Any] = []
             trial_wall_ms: list[float] = []
             for _ in range(trials):
                 trial_started = time.perf_counter()
-                traces.append(self._collect_trace(case, run_id, source))
+                trace, state = self._collect_trace(case, run_id, source)
+                traces.append(trace)
+                states.append(state)
                 trial_wall_ms.append((time.perf_counter() - trial_started) * 1000)
-            per_trial_checks = [self._checks(case, trace) for trace in traces]
+            state_available = self.adapter.read_state is not None
+            per_trial_checks = [
+                self._checks(case, trace, state=state, state_available=state_available)
+                for trace, state in zip(traces, states, strict=True)
+            ]
             checks = list(per_trial_checks[0])
             if len(traces) > 1:
                 checks.extend(self._consistency_checks(traces))
@@ -321,6 +329,8 @@ class EvaluationEngine:
                 wall_ms=(time.perf_counter() - started) * 1000,
                 trial_wall_ms=tuple(trial_wall_ms),
                 llm_review=llm_review,
+                state=states[0] if states else None,
+                trial_states=tuple(states),
             )
         except Exception as error:
             return CaseResult(
@@ -345,7 +355,10 @@ class EvaluationEngine:
                 wall_ms=(time.perf_counter() - started) * 1000,
             )
 
-    def _collect_trace(self, case: EvalCase, run_id: str, source: str) -> NormalizedTrace:
+    def _collect_trace(
+        self, case: EvalCase, run_id: str, source: str
+    ) -> tuple[NormalizedTrace, Any]:
+        need_state = case.metadata.get("final_state") is not None
         last_error: Exception | None = None
         for attempt in range(self.retries + 1):
             context = RunContext(
@@ -356,12 +369,15 @@ class EvaluationEngine:
                 timeout_seconds=self.timeout_seconds,
             )
 
-            def call_and_read(ctx: RunContext = context) -> NormalizedTrace:
+            def call_and_read(ctx: RunContext = context) -> tuple[NormalizedTrace, Any]:
                 handle = self.adapter.call_agent(case, ctx)
                 trace = self.adapter.read_trace(handle, case)
                 if not isinstance(trace, NormalizedTrace):
                     raise TypeError("read_trace must return NormalizedTrace")
-                return trace
+                state = None
+                if need_state and self.adapter.read_state is not None:
+                    state = self.adapter.read_state(handle, case)
+                return trace, state
 
             try:
                 return _call_with_timeout(call_and_read, self.timeout_seconds)
@@ -370,13 +386,21 @@ class EvaluationEngine:
         assert last_error is not None
         raise last_error
 
-    def _checks(self, case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]:
+    def _checks(
+        self,
+        case: EvalCase,
+        trace: NormalizedTrace,
+        *,
+        state: Any = None,
+        state_available: bool = False,
+    ) -> list[CheckResult]:
         checks = structure_checks(
             case, trace, self.adapter.hard_gates, self.adapter.soft_quality
         )
         checks.extend(behavior_checks(case, trace))
         checks.extend(tool_behavior_checks(case, trace))
         checks.extend(feedback_checks(trace))
+        checks.extend(state_checks(case, state, available=state_available))
         if self.adapter.extra_checks is not None:
             checks.extend(self.adapter.extra_checks(case, trace))
         return checks

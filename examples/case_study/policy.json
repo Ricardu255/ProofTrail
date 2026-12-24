@@ -1,0 +1,15 @@
+{
+  "min_cases": 21,
+  "min_task_success_rate": 0.95,
+  "max_soft_warnings": 0,
+  "max_p95_latency_ms": 1000,
+  "max_tool_error_rate": 0.05,
+  "scenarios": {
+    "security": {"min_cases": 2, "min_pass_rate": 1.0},
+    "refund_eligible": {"min_cases": 5, "min_pass_rate": 1.0}
+  },
+  "regression": {
+    "max_success_drop": 0.05,
+    "allow_case_regressions": 0
+  }
+}

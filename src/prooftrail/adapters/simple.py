@@ -12,9 +12,11 @@ Minimal usage::
 The wrapped function receives ``case.input`` and may return:
 
 - ``str``: the final answer (no steps recorded);
-- ``dict``: ``{"output": str, "steps": [...], "fields": {...}, "feedback": {...}}``
-  where each step is ``{"type": "llm"|"tool", "name": ..., "duration_ms": ...,
-  "tokens": {...}, "ok": ..., "input": ..., "output": ..., "reason": ...}``.
+- ``dict``: ``{"output": str, "steps": [...], "fields": {...}, "feedback": {...},
+  "state": {...}}`` where each step is ``{"type": "llm"|"tool", "name": ...,
+  "duration_ms": ..., "tokens": {...}, "ok": ..., "input": ..., "output": ...,
+  "reason": ...}``. ``state`` is the final environment snapshot used by
+  ``metadata.final_state`` assertions.
 """
 
 from __future__ import annotations
@@ -76,6 +78,9 @@ def simple_adapter(
     def read_trace(handle: Any, case: EvalCase) -> NormalizedTrace:
         return _handle_to_trace(handle)
 
+    def read_state(handle: Any, case: EvalCase) -> Any:
+        return handle.get("state") if isinstance(handle, Mapping) else None
+
     return ProjectAdapter(
         name=name,
         call_agent=call_agent,
@@ -83,6 +88,7 @@ def simple_adapter(
         hard_gates=tuple(gates),
         soft_quality=tuple(soft_quality),
         max_concurrency=max_concurrency,
+        read_state=read_state,
     )
 
 
@@ -160,18 +166,21 @@ def _to_handle(
         fields = dict(result.get("fields") or {})
         feedback = dict(result.get("feedback") or {})
         trace_id = str(result.get("trace_id") or default_trace_id)
+        state = result.get("state")
     else:
         output_raw = result
         steps_raw = []
         fields = {}
         feedback = {}
         trace_id = default_trace_id
+        state = None
     return {
         "trace_id": trace_id,
         "output": output_raw if isinstance(output_raw, str) else _stringify(output_raw),
         "steps": steps_raw,
         "fields": fields,
         "feedback": feedback,
+        "state": state,
         "target_type": target_type,
         "target_id": target_id,
         "target_version": target_version,

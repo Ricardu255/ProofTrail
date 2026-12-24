@@ -184,6 +184,8 @@ class CaseResult:
     wall_ms: float = 0.0
     trial_wall_ms: tuple[float, ...] = ()
     llm_review: dict[str, Any] = field(default_factory=dict)
+    state: Any = None
+    trial_states: tuple[Any, ...] = ()
 
     @property
     def hard_pass(self) -> bool:
@@ -233,7 +235,7 @@ class CaseResult:
         return rows
 
     def to_record(self) -> dict[str, Any]:
-        return {
+        record: dict[str, Any] = {
             "run_id": self.run_id,
             "suite": self.suite,
             "source": self.source,
@@ -262,6 +264,11 @@ class CaseResult:
             "llm_review": to_jsonable(self.llm_review),
             "error": self.error,
         }
+        if self.case.metadata.get("final_state") is not None or self.state is not None:
+            record["state"] = to_jsonable(self.state)
+        if len(self.trial_states) > 1 and any(item is not None for item in self.trial_states):
+            record["trial_states"] = to_jsonable(self.trial_states)
+        return record
 
 
 @dataclass(frozen=True)
@@ -288,6 +295,7 @@ class ProjectAdapter:
     soft_quality: tuple[Rule, ...] = ()
     max_concurrency: int | None = None
     extra_checks: Any = None  # optional Callable[[EvalCase, NormalizedTrace], list[CheckResult]]
+    read_state: Any = None  # optional Callable[[Any, EvalCase], Any] -> final environment state
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -298,3 +306,5 @@ class ProjectAdapter:
             raise TypeError("call_agent and read_trace must be callable")
         if self.extra_checks is not None and not callable(self.extra_checks):
             raise TypeError("extra_checks must be callable")
+        if self.read_state is not None and not callable(self.read_state):
+            raise TypeError("read_state must be callable")

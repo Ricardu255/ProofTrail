@@ -30,8 +30,8 @@ report.py 只消费 engine 产出的 JSON 文档；adapters/ 是唯一外部边�
 | `NormalizedTrace` | 标准化轨迹：`trace_id`、`final_output`、`events`、`fields`、`feedback`、目标版本 |
 | `Rule` | 声明式规则：`actual` 点路径、`operator`、`expected`（用例字段路径）或 `value`、`dimension`、疑似模块 |
 | `CheckResult` | 单条判定：`layer`、`level`（hard/soft/candidate）、`name`、`passed`、`actual`、`expected`、`message`、`dimension`、`score` |
-| `CaseResult` | 单用例完整产物，可序列化为记录（`to_record`） |
-| `ProjectAdapter` | 适配器契约：`call_agent`、`read_trace`、`hard_gates`、`soft_quality`、`max_concurrency` |
+| `CaseResult` | 单用例完整产物，可序列化为记录（`to_record`）；含 `state` / `trial_states` 终态快照 |
+| `ProjectAdapter` | 适配器契约：`call_agent`、`read_trace`、`hard_gates`、`soft_quality`、`max_concurrency`、`extra_checks`、可选 `read_state(handle, case) -> final state` |
 | `RunContext` | 执行上下文：`run_id`、`suite`、`source`、`attempt`、`timeout_seconds` |
 
 工具调用识别规则（`TraceEvent.is_tool`）：`fields.span_type == "tool"`、`fields.kind == "tool"`、`module in {"Tool","OpenAITool"}` 或存在 `fields.tool_name`。
@@ -47,7 +47,7 @@ report.py 只消费 engine 产出的 JSON 文档；adapters/ 是唯一外部边�
    - 按 `metadata.trials` 收集多次轨迹；每次调用受 `retries` 与 `timeout_seconds` 约束；
    - 每次调用经守护线程执行以支持超时不再等待；
    - 失败重试耗尽后生成 `execution_error` 硬失败记录，不中断其他 case。
-5. 对每条轨迹运行结构、行为、工具预设与反馈检查；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
+5. 对每条轨迹运行结构、行为、工具预设、反馈与状态检查（用例声明 `metadata.final_state` 时，通过 `adapter.read_state(handle, case)` 取环境终态并做硬断言）；多 trial 追加一致性 `candidate` 检查；可选运行语义评判，结果写入 `llm_review`。
 6. 全部结束后检查 `trace_id` 全局唯一性（重复则在两个 case 上追加硬失败 `unique_trace_id`），`finish_run`，计算指标并返回文档。
 7. CLI 把文档写入 `results.json`、`report.md`、`report.html`、`traces.otlp.json` 与 `review_queue.jsonl`；`html_report.py` 只消费文档渲染仪表盘，`otel.py` 把记录转换为 OTLP/GenAI spans，`interop.py` 导出 Ragas/DeepEval 样本。`compare` 对比两份 `results.json`，`gate` 用策略文件判定阈值/分场景/回归，`review` 记录人工结论，`export` 导出 regression 或 few-shot 候选。
 
@@ -68,11 +68,14 @@ run 级互斥通过 `.<db>.locks/<run_id>.lock` 的 `O_CREAT|O_EXCL` 文件锁�
 | --- | --- | --- | --- |
 | `structure` | hard | `trace_id` 非空、`final_output` 非空、适配器 `hard_gates` | 内置 + `Rule` |
 | `structure` | soft | 适配器 `soft_quality` | `Rule` |
+| `state` | hard | `metadata.final_state` 期望的环境终态子集（mapping 递归子集、list 等长逐项、scalar 相等） | adapter `read_state(handle, case)` |
 | `behavior` | hard | `max_steps`、`max_retries`、`max_latency_ms`、工具预设（含 `tool_args` 参数子集匹配） | `metadata.system_constraints` / `metadata.tool_behavior` |
 | `behavior` | candidate | 连续重复事件、模块错误 | 自动推导 |
 | `consistency` | candidate | 多 trial 输出/工具序列一致性 | 自动推导 |
 | `feedback` | candidate | 隐式负反馈（explicit_negative / repeated_question / rephrased） | `trace.feedback` |
 | — | advisory | 语义评判（相关性/参考一致性/上下文支撑） | `metadata.semantic_evaluators` + `--use-llm` |
+
+状态层按 `metadata.final_state` 的顶层 key 各输出一条检查（如 `final_state:orders`），便于定位是哪部分环境状态漂移；adapter 未提供 `read_state` 却有用例声明 `final_state` 时直接硬失败，不会静默跳过。`simple_adapter` 约定：agent 返回 dict 中的 `state` 字段就是终态快照，会原样进入记录并在 `state` 层校验。
 
 `CaseResult.hard_pass` 要求无执行错误、所有 hard 检查通过、所有 trial 均通过。`soft` 与 `candidate` 只计入 `soft_warning_count`。
 

@@ -4,11 +4,27 @@
 
 核心评测逻辑轻量可读；存储基于 SQLAlchemy 2.0（SQLite WAL 默认 / PostgreSQL 可选，Alembic 迁移），本地 Web 评测台基于 FastAPI + Pydantic + Uvicorn，适合作为 Agent 上线前的回归门禁与效果对比工具。
 
+## 30 秒了解
+
+ProofTrail 解决一个具体问题：**上线前怎样知道 Agent 变差了、差在哪、这个判断可不可信**。任意 Agent 通过适配器转成标准 `NormalizedTrace`，用确定性规则做结构 / 行为 / 工具调用 / 一致性硬门禁；LLM 评判只写建议；产物是统一的 `results.json`、自包含报告和带统计检验的版本对比。
+
+- **一条命令跑离线示例**（不需要 API Key）：
+
+  ```bash
+  prooftrail run --adapter examples/adapters/replay_adapter.py \
+    --cases examples/cases/smoke.json --source offline
+  ```
+
+- **真实模型对比**：BFCL 100 题 × 2 版 Prompt（97/100 vs 97/100，差异不显著；顺带纠正了漏算 cache token 的“省 37% Token”假象）。
+- **离线案例研究**：售后客服 Agent v2 引入 6/21 条回归被捕获（配对差值 -28.6%，95% CI [-47.6%, -9.5%]，McNemar p=0.031），策略门禁通过 7/11 项（4 项未通过、退出码 1）；3-trial 实验检出 3 个 flaky 用例。
+- **继续读**：[案例研究](docs/case-study.md) · [架构](docs/architecture.md) · [设计决策 ADR](docs/design-decisions.md) · [面试/评审深挖提纲](docs/deep-dives.md)
+
 ## 核心特性
 
-- **适配器解耦**：领域项目只需提供 `call_agent(case, context)` 和 `read_trace(handle, case) -> NormalizedTrace`，加上声明式 `hard_gates` / `soft_quality` 规则。核心层不感知业务实现。
+- **适配器解耦**：领域项目只需提供 `call_agent(case, context)` 和 `read_trace(handle, case) -> NormalizedTrace`，可选 `read_state(handle, case)` 返回环境终态，加上声明式 `hard_gates` / `soft_quality` 规则。核心层不感知业务实现。
 - **分层判定**
   - 结构层 `structure`：`trace_id`、`final_output` 非空校验 + 适配器声明的 `Rule` DSL（点路径读取、`eq/ne/contains/not_contains/max/min/in/exists/regex`）。
+  - 状态层 `state`：`metadata.final_state` 对环境终态做硬断言（`adapter.read_state(handle, case)`；mapping 递归子集、list 等长逐项、scalar 相等），覆盖“调用轨迹正常但副作用错误/遗漏”的回归。
   - 行为层 `behavior`：步骤数、重试次数、延迟预算、连续重复事件、模块错误；工具调用预设（必调、禁调、调用顺序子序列、最大调用次数、无工具错误、工具序列精确匹配）。
   - 一致性层 `consistency`：多 trial 时比较最终输出与工具调用序列。
   - 反馈层 `feedback`：`trace.feedback` 中的隐式信号（`explicit_negative` / `repeated_question` / `rephrased`）只生成 `candidate` 复核项，不直接判失败。
@@ -133,6 +149,21 @@ docker compose up --build
 - 改善 1 条（`simple_python_40`）、退化 1 条（`simple_python_74`）；严格 Prompt 在该子集无准确率收益
 - 注：早期一次“省 37% Token”是只统计未缓存 input token 的记账假象；已改为统计 `input + cache_read + cache_creation` 后重跑
 - 详见 [benchmarks/bfcl/README.md](benchmarks/bfcl/README.md) 与 `benchmarks/bfcl/results/comparison.md`
+
+## 离线案例研究：捕获一次真实的 Agent 回归
+
+`examples/case_study/` 是一个完全离线、可复现的售后客服 Agent：v2 把退款资格判断简化为固定 7 天（仍调用政策工具，但忽略返回值），在 21 条用例上引入 6 条回归。
+
+| 指标 | v1 基线 | v2 回归 |
+| --- | ---: | ---: |
+| 硬门禁通过 | 21/21 (100.0%) | 15/21 (71.4%) |
+| 任务成功率 95% CI | [84.5%, 100.0%] | [50.0%, 86.2%] |
+
+- `compare`：verdict `regressed`，配对差值 **-28.6%**，95% CI **[-47.6%, -9.5%]**，精确 McNemar **p = 0.031**（6 条退化 / 0 条改善）
+- `gate`：策略门禁通过 7/11 项（4 项未通过：任务成功率、场景通过率、两条回归约束），退出码 1
+- 终态校验：案例 Agent 维护内存账本（orders / refunds / tickets），21 条用例通过 `metadata.final_state` 断言终态；v2 的 6 条回归在 Trace 层与状态层同时失败
+- 稳定性：6 条用例 × 3 trials，flaky Agent 的 `pass@3` 仍是 100%，但 `pass_all@3` 只有 50%，`reliability.new_flaky_cases` 检出 3 条
+- 一键复现：`python scripts/run_case_study.py`；数据与说明见 [docs/case-study.md](docs/case-study.md) 与 [examples/case_study/results/](examples/case_study/results/)
 
 ## 快速开始
 
@@ -548,6 +579,7 @@ src/prooftrail/
 ├── datasets.py      # 测试集加载校验、manifest SHA-256、adapter 动态加载
 ├── adapters/        # 适配器边界：mock 回放、OpenAI function-calling、示例
 ├── rules.py         # Rule DSL + 结构层检查
+├── state.py         # 状态层：metadata.final_state 环境终态断言
 ├── behavior.py      # 行为层 + 工具调用预设 + 反馈层
 ├── semantic.py      # LLM-as-judge 语义评判 + 失败诊断（advisory）
 ├── llm.py           # 零依赖 OpenAI-compatible JSON 客户端
@@ -571,11 +603,13 @@ benchmarks/bfcl/   # BFCL simple_python 前 100 条用例与基准脚本
 examples/
 ├── adapters/        # replay_adapter.py / echo_adapter.py
 ├── cases/           # smoke.json(9) / regression.json(4) / full.json(15) / echo.jsonl
+├── case_study/      # 离线售后 Agent 案例：agents/ adapters/ cases.json stability_cases.json policy.json results/
 ├── policy.json      # 阈值与分场景门禁示例
 ├── policy-regression.json
 └── pricing.json
-tests/               # unit/ + integration/
-scripts/verify_evidence.py
+docs/                # architecture.md / design-decisions.md / case-study.md / deep-dives.md
+tests/               # unit/ + integration/（test_case_study.py 锁定案例数字）
+scripts/verify_evidence.py · scripts/run_case_study.py
 ```
 
 ## 扩展点

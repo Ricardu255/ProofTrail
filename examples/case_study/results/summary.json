@@ -1,0 +1,238 @@
+{
+  "generated_by": "scripts/run_case_study.py",
+  "main_suite": {
+    "cases": 21,
+    "scenarios": [
+      "handoff",
+      "order_status",
+      "policy_query",
+      "refund_custom",
+      "refund_eligible",
+      "refund_ineligible",
+      "refund_unknown_order",
+      "security"
+    ],
+    "baseline_v1": {
+      "status": "passed",
+      "task_success_rate": 1.0,
+      "task_success_ci95": [
+        0.8454,
+        1.0
+      ],
+      "hard_failures": 0,
+      "pass_at_k_3": null,
+      "pass_all_at_k_3": null,
+      "trial_agreement_rate": null
+    },
+    "candidate_v2": {
+      "status": "failed",
+      "task_success_rate": 0.7143,
+      "task_success_ci95": [
+        0.5004,
+        0.8619
+      ],
+      "hard_failures": 6,
+      "pass_at_k_3": null,
+      "pass_all_at_k_3": null,
+      "trial_agreement_rate": null
+    },
+    "comparison": {
+      "verdict": "regressed",
+      "dataset_match": true,
+      "paired_cases": 21,
+      "delta": -0.2857,
+      "ci95": [
+        -0.4762,
+        -0.0952
+      ],
+      "p_value": 0.03125,
+      "significant": true,
+      "improvements": 0,
+      "regressions": 6,
+      "regressed_cases": [
+        {
+          "case_id": "refund-009",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        },
+        {
+          "case_id": "refund-010",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        },
+        {
+          "case_id": "refund-011",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        },
+        {
+          "case_id": "refund-012",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        },
+        {
+          "case_id": "refund-013",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        },
+        {
+          "case_id": "refund-014",
+          "new_failed_checks": [
+            "behavior/forbidden_tools",
+            "behavior/required_tools",
+            "behavior/tool_args",
+            "behavior/tool_order",
+            "behavior/tool_sequence",
+            "state/final_state:orders",
+            "state/final_state:refunds",
+            "state/final_state:tickets",
+            "structure/expected_keyword"
+          ],
+          "output_changed": true,
+          "tools_changed": true
+        }
+      ]
+    },
+    "policy_gate_v2": {
+      "status": "failed",
+      "passed": 7,
+      "total": 11,
+      "failed_checks": [
+        "min_task_success_rate",
+        "scenario:refund_eligible:min_pass_rate",
+        "regression:task_success_drop",
+        "regression:case_regressions"
+      ]
+    }
+  },
+  "stability": {
+    "cases": 6,
+    "trials_per_case": 3,
+    "baseline": {
+      "status": "passed",
+      "task_success_rate": 1.0,
+      "task_success_ci95": [
+        0.6097,
+        1.0
+      ],
+      "hard_failures": 0,
+      "pass_at_k_3": 1.0,
+      "pass_all_at_k_3": 1.0,
+      "trial_agreement_rate": 1.0
+    },
+    "flaky": {
+      "status": "failed",
+      "task_success_rate": 0.5,
+      "task_success_ci95": [
+        0.1876,
+        0.8124
+      ],
+      "hard_failures": 3,
+      "pass_at_k_3": 1.0,
+      "pass_all_at_k_3": 0.5,
+      "trial_agreement_rate": 0.5
+    },
+    "verdict": "regressed",
+    "new_flaky_cases": [
+      "stab-001",
+      "stab-003",
+      "stab-005"
+    ],
+    "flaky_outcomes": {
+      "stab-001": [
+        true,
+        false,
+        true
+      ],
+      "stab-003": [
+        true,
+        false,
+        true
+      ],
+      "stab-005": [
+        true,
+        false,
+        true
+      ]
+    },
+    "trial_agreement_delta": -0.5,
+    "pass_at_k_comparison": [
+      {
+        "k": 1,
+        "baseline_pass_at_k": 1.0,
+        "candidate_pass_at_k": 0.8333,
+        "baseline_pass_all_at_k": 1.0,
+        "candidate_pass_all_at_k": 0.8333
+      },
+      {
+        "k": 2,
+        "baseline_pass_at_k": 1.0,
+        "candidate_pass_at_k": 1.0,
+        "baseline_pass_all_at_k": 1.0,
+        "candidate_pass_all_at_k": 0.6667
+      },
+      {
+        "k": 3,
+        "baseline_pass_at_k": 1.0,
+        "candidate_pass_at_k": 1.0,
+        "baseline_pass_all_at_k": 1.0,
+        "candidate_pass_all_at_k": 0.5
+      }
+    ]
+  }
+}
