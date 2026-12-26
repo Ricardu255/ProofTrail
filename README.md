@@ -691,3 +691,11 @@ prooftrail release --adapter examples/adapters/replay_adapter.py --source offlin
 - 在执行第一个用例前检查各阶段配置。未知阶段、重复键、无效策略或缺失基线文件会返回 2。
 - 用例硬失败或阶段策略未通过都会停止后续调用并返回 1。查看 `release.json` 的 `stop_reason` 和该阶段的 `policy_gate` 可区分执行结果与放行结果。例如将回归的最少样本数改为 5 时，4 条全部通过仍应停止。
 - 未配置策略的阶段沿用原硬检查。全部放行返回 0。CI 使用本地固定样例，不访问真实模型。
+
+### 离线评测 EvoReview
+
+可选示例需要本机另有已安装依赖的 [EvoReview](https://github.com/Ricardu255/EvoReview) 源码（验证版本 `688c18f`）。在同一 Python 环境安装两个项目后，从 ProofTrail 根目录执行 `python -m examples.evoreview_offline`。无需设置 GitHub Token 或模型密钥。
+
+使用 EvoReview 的差异解析、LocalRuleReviewer、评论渲染、标记和更新方法。三份固定差异分别引入异常吞掉、修复异常吞掉和仅修改空格。检查发现类型、文件与行号、引用依据和正常对照误报。审查文案不参与逐字匹配。每条发现重复投递到内存服务，应只创建一条评论并更新一次。
+
+仓库 CI 使用可控替身注入漏报、误报、文件或行号错误、依据不符、渲染缺失、重复写入，按实际失败项验收。真实 EvoReview 的运行需要额外本地依赖，不包含远程模型、Webhook、真实 GitHub 网络请求或并发投递。
