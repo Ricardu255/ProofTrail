@@ -589,6 +589,16 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                 "",
                 f"- 结果：{before_state} → {after_state}",
             ]
+            if trials := diff.get("trial_summary"):
+                for side, title in (("baseline", "基线"), ("candidate", "候选")):
+                    summary = trials[side]
+                    count = f"{summary['passed']}/{summary['total']}" if summary["total"] else "未知"
+                    lines.append(f"- {title}逐轮硬检查通过：{count}")
+                    for failure in summary["failures"]:
+                        name = (f"{failure['stage']}/{failure['check']}"
+                                if "check" in failure else "缺少检查明细")
+                        lines.append(f"  - 第 {failure['trial']} 次试验 · {failure['level']} · {name}")
+                lines += ["", "**轨迹对比（仅首轮，不推断其他轮次的原因）**", ""]
             divergence = diff.get("first_divergence")
             if isinstance(divergence, Mapping) and divergence:
                 lines.append(f"- 首个可见差异：{_format_first_divergence(divergence)}")

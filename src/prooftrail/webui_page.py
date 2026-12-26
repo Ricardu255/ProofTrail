@@ -1015,6 +1015,23 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--bg-deep)}
       head.appendChild(state);
       item.appendChild(head);
 
+      if (diff.trial_summary) {
+        const note = function (text) {
+          const node = document.createElement("div");
+          node.className = "diff-note";
+          node.textContent = text;
+          item.appendChild(node);
+        };
+        for (const [side, label] of [["baseline", "基线"], ["candidate", "候选"]]) {
+          const summary = diff.trial_summary[side];
+          note(label + "逐轮硬检查通过：" + (summary.total ? summary.passed + "/" + summary.total : "未知"));
+          for (const f of summary.failures) {
+            const name = f.check ? f.stage + "/" + f.check : "缺少检查明细";
+            note("第 " + f.trial + " 次试验 · " + f.level + " · " + name);
+          }
+        }
+        note("轨迹对比（仅首轮，不推断其他轮次的原因）");
+      }
       if (diff.fixed_checks && diff.fixed_checks.length) {
         var fixedNote = document.createElement("div");
         fixedNote.className = "diff-note";
