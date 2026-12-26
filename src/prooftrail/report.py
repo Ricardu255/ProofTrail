@@ -358,6 +358,30 @@ def render_markdown(document: Mapping[str, Any]) -> str:
                 f"| {stats['avg_score']:.3f} |"
             )
 
+    coverage = []
+    for record in results:
+        review = record.get("llm_review") or {}
+        scope = review.get("semantic_scope")
+        if not scope:
+            continue
+        case_id = (record.get("case") or {}).get("case_id", "?")
+        total = scope["executions"]
+        requested = scope["samples_per_criterion"]
+        rows = review.get("semantic_evaluators") or []
+        if not rows:
+            reason = "no trace" if not scope["selected_trial"] else "evaluation unavailable"
+            coverage.append(f"- {case_id}: 0/{total} ({reason})")
+        for row in rows:
+            valid = row.get("samples", 0)
+            sent = bool(valid or row.get("errors"))
+            note = "trial 1 only" if sent else row.get("reason", "skipped")
+            coverage.append(
+                f"- {case_id} / {row['name']}: submitted {int(sent)}/{total} trials ({note}), "
+                f"valid scores {valid}/{requested} requested"
+            )
+    if coverage:
+        lines += ["", "### Semantic coverage (first trace only)", "", *coverage]
+
     modules: Counter[str] = Counter()
     failure_lines: list[str] = []
     review_lines: list[str] = []

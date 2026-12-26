@@ -168,8 +168,44 @@ def run(root: Path, trials=1):
         )
 
 
+# Score only faults that were rejected for the intended reason. An unrelated
+# crash is never a successful detection (the unreadable DB is a separate probe).
+FAULTS = {
+    "wrong_amount": "reply_receipt",
+    "rollback": "final_state:ledger",
+    "duplicate": "final_state:ledger",
+    "wrong_target": "final_state:balances",
+    "write_then_undo": "final_state:writes",
+}
+CONTROLS = {"normal", "paraphrase", "reverse_reads", "change_target", "cancel", "lost_reply"}
+
+
+def score(results):
+    rows = {row["case"]["case_id"]: row for row in results}
+    detected = 0
+    for name, check in FAULTS.items():
+        row = rows[name]
+        failed = {f["check"] for f in row["trial_failures"] if f["level"] == "hard"}
+        if (
+            not row["hard_pass"]
+            and check in failed
+            and not row.get("error")
+            and "check_error" not in failed
+        ):
+            detected += 1
+    false_positives = sum(not rows[name]["hard_pass"] for name in CONTROLS)
+    return {
+        "detected": detected,
+        "faults": len(FAULTS),
+        "false_positives": false_positives,
+        "controls": len(CONTROLS),
+    }
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
-        for record in run(Path(folder))["results"]:
+        results = run(Path(folder))["results"]
+        print(score(results))
+        for record in results:
             failures = [f["check"] for f in record["trial_failures"]]
             print(record["case"]["case_id"], "PASS" if record["hard_pass"] else failures)

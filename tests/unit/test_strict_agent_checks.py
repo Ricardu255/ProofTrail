@@ -1,0 +1,141 @@
+import pytest
+
+from prooftrail import (
+    EvalCase,
+    EvaluationEngine,
+    NormalizedTrace,
+    ProjectAdapter,
+    ResultStore,
+    TraceEvent,
+    validate_cases,
+)
+from prooftrail.behavior import tool_behavior_checks
+from prooftrail.report import render_markdown
+from prooftrail.state import state_checks
+
+
+@pytest.mark.parametrize(
+    "expected,actual,passed",
+    [
+        (True, 1, False),
+        (0, False, False),
+        (299, 299.0, True),
+        (None, None, True),
+        (False, False, True),
+        ("1", 1, False),
+    ],
+)
+def test_strict_state_preserves_json_types_in_nested_lists(expected, actual, passed):
+    case = EvalCase(
+        "s", metadata={"strict_state_types": True, "final_state": {"rows": [{"value": expected}]}}
+    )
+    assert state_checks(case, {"rows": [{"value": actual}]})[0].passed is passed
+    assert not state_checks(case, {"rows": [{}]})[0].passed
+    legacy = EvalCase("s", metadata={"final_state": {"value": True}})
+    assert state_checks(legacy, {"value": 1})[0].passed
+
+
+def _rules(order):
+    return [{"tool": "lookup", "args": {"id": key}} for key in order]
+
+
+@pytest.mark.parametrize(
+    "wanted,actual,extra,expected",
+    [
+        ("AB", "AB", [], True),
+        ("AB", "BA", [], False),
+        ("AA", "AB", [], False),
+        ("AA", "AA", [], True),
+        ("AB", "ABC", [], False),
+        ("AB", "ACB", ["lookup"], True),
+        ("AB", "A!B", ["lookup"], False),
+        ("AB", "A", [], False),
+        ("AB", "CABZ", ["lookup"], True),
+        ("AB", "AC", ["lookup"], False),
+    ],
+)
+def test_ordered_rules_bind_arguments_to_distinct_calls(wanted, actual, extra, expected):
+    options = {"ordered_tool_calls": _rules(wanted), "allow_extra_reads": extra}
+    case = EvalCase("s", metadata={"tool_behavior": options})
+    trace = NormalizedTrace(
+        "trace",
+        "ok",
+        events=tuple(
+            TraceEvent(
+                "Tool", "write" if key == "!" else "lookup", fields={"tool_input": {"id": key}}
+            )
+            for key in actual
+        ),
+    )
+    (check,) = tool_behavior_checks(case, trace)
+    assert check.name == "ordered_tool_calls" and check.passed is expected
+    if (wanted, actual) == ("AA", "AB"):
+        legacy = EvalCase("s", metadata={"tool_behavior": {"tool_args": _rules(wanted)}})
+        assert tool_behavior_checks(legacy, trace)[0].passed
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"strict_state_types": "true"},
+        {"tool_behavior": {"allow_extra_reads": ["read"]}},
+        {"tool_behavior": {"ordered_tool_calls": None}},
+        {"tool_behavior": {"ordered_tool_calls": [{"tool": "read"}]}},
+    ],
+)
+def test_invalid_modes_fail_validation(metadata):
+    assert validate_cases([EvalCase("bad", metadata=metadata)])
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_judging_twice_is_not_running_twice(tmp_path, enabled):
+    prompts = []
+
+    class Judge:
+        def request_json(self, prompt):
+            prompts.append(prompt)
+            return {"verdict": "FAIL"}
+
+    case = EvalCase(
+        "q", input="question", metadata={"trials": 3, "semantic_evaluators": ["answer_relevance"]}
+    )
+    adapter = ProjectAdapter(
+        "demo", lambda c, ctx: ctx.trial, lambda n, c: NormalizedTrace(str(n), "answer")
+    )
+    with ResultStore(tmp_path / "results.db") as store:
+        doc = EvaluationEngine(
+            adapter, store, reviewer=Judge() if enabled else None, semantic_samples=2
+        ).run_suite([case], suite="s")
+    assert doc["hard_failures"] == 0
+    assert len(prompts) == (2 if enabled else 0)
+    text = render_markdown(doc)
+    assert ("1/3" if enabled else "0/3") in text
+    assert ("2/2" if enabled else "no reviewer configured") in text
+
+
+def test_holdout_lookup_before_write_and_no_extra_writes():
+    # Different domain from the lookup-only fixtures. This read is allowed anywhere.
+    case = EvalCase(
+        "stock",
+        metadata={
+            "tool_behavior": {
+                "ordered_tool_calls": [
+                    {"tool": "lookup", "args": {"sku": "tea"}},
+                    {"tool": "reserve", "args": {"sku": "tea"}},
+                ],
+                "allow_extra_reads": ["availability"],
+            }
+        },
+    )
+
+    def accepted(*calls):
+        events = tuple(
+            TraceEvent("Tool", name, fields={"tool_input": {"sku": sku}}) for name, sku in calls
+        )
+        return tool_behavior_checks(case, NormalizedTrace("t", "ok", events=events))[0].passed
+
+    lookup, reserve = ("lookup", "tea"), ("reserve", "tea")
+    assert accepted(lookup, ("availability", "tea"), reserve)
+    assert not accepted(reserve, lookup)
+    assert not accepted(lookup, ("reserve", "coffee"))
+    assert not accepted(lookup, reserve, reserve)

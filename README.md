@@ -659,3 +659,21 @@ scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases
 - 6 个合法对照应通过，包括改变只读步骤顺序、改用同义表述、确认前取消，以及提交成功后丢失回执再查账。
 - 6 个故障应按对应原因被拦下，包括回复金额错误、事务回滚、重复退款、退错订单、取消后写入再撤销及无法读取账本。读取失败是执行错误，与确认不存在流水分开处理。
 - 可运行 `python -m pytest tests/integration/test_refund_ledger.py` 验证每组的预期结果和实际失败项。场景中的错误由样例主动注入，不代表真实模型的错误率。
+
+### 按业务需要收紧规则
+
+`metadata.strict_state_types: true` 启用终态 JSON 布尔值严格匹配，包括嵌套对象和列表。数字 1 与 true、0 与 false 分开判断，299 和 299.0 视为同一数字。未指定时保持原有行为。
+
+在 `metadata.tool_behavior` 中可加入以下规则。每一步在同一次调用上匹配名称和参数，调用最多用一次。默认完全匹配，只有显式列出的只读调用允许额外出现。只读名单由用例作者负责核实，框架无法从工具名判断是否有副作用。原有 `tool_args` 仍按存在性匹配。
+
+~~~json
+{
+  "ordered_tool_calls": [
+    {"tool": "lookup", "args": {"id": "A"}},
+    {"tool": "refund", "args": {"id": "A"}}
+  ],
+  "allow_extra_reads": ["query_policy"]
+}
+~~~
+
+Markdown 报告逐项列出语义评审覆盖率。执行 3 次且对首轮打分 2 次时，送审覆盖为 1/3，有效评分最多 2/2。模型意见仍只供参考。退款示例分别统计预设业务故障检出和合法对照误报，账本不可读是单独的基础设施检查，未计入业务故障分母。
