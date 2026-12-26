@@ -928,6 +928,35 @@ def _index_results(
     return indexed, duplicates
 
 
+def regression_evidence_error(
+    baseline: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> str | None:
+    """Require usable outcomes on both sides without requiring identical datasets."""
+    case_ids = []
+    for side, document in (("baseline", baseline), ("candidate", candidate)):
+        summary = document.get("summary")
+        if not isinstance(summary, Mapping) or summary.get("task_success_rate") is None:
+            return f"{side}: summary.task_success_rate is unavailable"
+        rate = metric_ratio(summary["task_success_rate"], f"{side}.summary.task_success_rate")
+        records = document.get("results")
+        if not isinstance(records, list) or not records:
+            return f"{side}: non-empty results are required"
+        indexed, duplicates = _index_results(records)
+        if duplicates or len(indexed) != len(records) or not all(k.strip() for k in indexed):
+            return f"{side}: results require unique, non-empty case IDs"
+        if "cases" in summary and metric_int(summary["cases"], f"{side}.summary.cases") != len(records):
+            return f"{side}: summary.cases does not match results"
+        outcomes = [record.get("hard_pass") for record in indexed.values()]
+        if not all(isinstance(value, bool) for value in outcomes):
+            return f"{side}: each result requires a boolean hard_pass"
+        if abs(rate - round(outcomes.count(True) / len(records), 4)) > 1e-9:
+            return f"{side}: summary.task_success_rate does not match results"
+        case_ids.append(indexed.keys())
+    if case_ids[0].isdisjoint(case_ids[1]):
+        return "baseline and candidate have no case IDs in common"
+    return None
+
+
 def compare_documents(
     baseline: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> dict[str, Any]:

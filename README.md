@@ -431,6 +431,8 @@ def read_trace(handle, case):
 }
 ```
 
+回归门禁要求两份报告都提供成功率、非空的用例明细和布尔型 `hard_pass`，成功率需与明细一致。两边至少有一个共同的用例 ID，且各自的 ID 唯一。缺少这些证据时门禁不会放行，实测成功率为 0 仍可比较。默认允许用例增删，成功率按各自全集计算，逐例退化只看共同用例。需要严格校验报告并核对数据集摘要时，请加 `--require-same-dataset`。
+
 ## 可选：LLM 语义评判
 
 语义评判是 opt-in 的非权威建议，只写入 `llm_review`，不参与 `hard_pass` 门禁。它通过标准库调用任意 OpenAI-compatible `/chat/completions` 接口：
