@@ -227,6 +227,13 @@ def test_cli_gate_command(tmp_path):
         == 0
     )
 
+    empty_baseline = tmp_path / "empty-baseline.json"
+    empty_baseline.write_text("{}", encoding="utf-8")
+    assert main([
+        "gate", "--results", str(results_path), "--policy",
+        str(ROOT / "examples" / "policy-regression.json"), "--baseline", str(empty_baseline),
+    ]) == 1
+
     regressed_path = tmp_path / "gate-regressed.json"
     regressed = json.loads(results_path.read_text(encoding="utf-8"))
     regressed["results"][0]["hard_pass"] = False

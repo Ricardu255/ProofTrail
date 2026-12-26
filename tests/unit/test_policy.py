@@ -110,9 +110,9 @@ def test_scenario_gate_treats_missing_scenario_as_zero():
 
 
 def test_regression_policy_requires_baseline_and_detects_changes():
-    baseline = _doc(results=[_case_result("a", True), _case_result("b", True)])
+    baseline = _doc(results=[_case_result("a", True), _case_result("b", True)], summary={"cases": 2})
     candidate = _doc(results=[_case_result("a", True), _case_result("b", False)],
-                     summary={"task_success_rate": 0.5})
+                     summary={"cases": 2, "task_success_rate": 0.5})
     policy = {"regression": {"max_success_drop": 0.0, "allow_case_regressions": 0}}
     with pytest.raises(ValueError, match="requires a baseline"):
         evaluate_policy(candidate, policy)
@@ -125,6 +125,43 @@ def test_regression_policy_requires_baseline_and_detects_changes():
 
     relaxed = {"regression": {"max_success_drop": 0.6, "allow_case_regressions": 1}}
     assert evaluate_policy(candidate, relaxed, baseline=baseline)["status"] == "passed"
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+@pytest.mark.parametrize("problem", ["empty", "rate", "results", "count", "duplicate", "outcome", "mismatch"])
+def test_regression_rejects_incomplete_evidence(side, problem):
+    valid = _doc(results=[_case_result("a", True)], summary={"cases": 1})
+    broken = _doc(results=[_case_result("a", True)], summary={"cases": 1})
+    if problem == "empty":
+        broken = {}
+    elif problem == "rate":
+        del broken["summary"]["task_success_rate"]
+    elif problem == "results":
+        broken["results"] = []
+    elif problem == "count":
+        broken["summary"]["cases"] = 2
+    elif problem == "duplicate":
+        broken["results"].append(_case_result("a", True))
+        broken["summary"]["cases"] = 2
+    elif problem == "outcome":
+        broken["results"][0]["hard_pass"] = "false"
+    else:
+        broken["summary"]["task_success_rate"] = 0.0
+    baseline, candidate = (broken, valid) if side == "baseline" else (valid, broken)
+    policy = {"regression": {"max_success_drop": 1, "allow_case_regressions": 10}}
+    result = evaluate_policy(candidate, policy, baseline)
+    assert result["status"] == "failed"
+    assert all(check["actual"] is None and side in check["message"] for check in result["checks"])
+
+
+def test_regression_requires_overlap_but_accepts_measured_zero_and_partial_overlap():
+    def failed(*ids):
+        return _doc(results=[_case_result(i, False) for i in ids],
+                    summary={"cases": len(ids), "task_success_rate": 0.0})
+
+    policy = {"regression": {}}
+    assert evaluate_policy(failed("b"), policy, failed("a"))["status"] == "failed"
+    assert evaluate_policy(failed("a", "b"), policy, failed("b", "c"))["status"] == "passed"
 
 
 def test_empty_policy_and_validation_errors():

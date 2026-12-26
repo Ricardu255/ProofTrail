@@ -12,6 +12,7 @@ from .metrics import (
     latency_evidence,
     metric_int,
     metric_ratio,
+    regression_evidence_error,
     tool_error_evidence,
 )
 
@@ -203,22 +204,20 @@ def evaluate_policy(
         allow_regressions = _non_negative_int(
             rules.get("allow_case_regressions", 0), "regression.allow_case_regressions"
         )
-        comparison = compare_documents(baseline, document)
-        delta = float(comparison["metric_deltas"]["task_success_rate"])
-        drop = round(-delta, 4)
-        add(
-            "regression:task_success_drop",
-            delta >= -max_drop,
-            drop,
-            f"<= {max_drop}",
-        )
-        regressions = comparison.get("regressions") or []
-        add(
-            "regression:case_regressions",
-            len(regressions) <= allow_regressions,
-            regressions,
-            f"<= {allow_regressions} case(s)",
-        )
+        drop_check = "regression:task_success_drop"
+        case_check = "regression:case_regressions"
+        drop_limit = f"<= {max_drop}"
+        case_limit = f"<= {allow_regressions} case(s)"
+        error = regression_evidence_error(baseline, document)
+        if error:
+            add_missing(drop_check, drop_limit, "missing_evidence", error)
+            add_missing(case_check, case_limit, "missing_evidence", error)
+        else:
+            comparison = compare_documents(baseline, document)
+            drop = -float(comparison["metric_deltas"]["task_success_rate"])
+            add(drop_check, drop <= max_drop, drop, drop_limit)
+            regressions = comparison["regressions"]
+            add(case_check, len(regressions) <= allow_regressions, regressions, case_limit)
 
     passed = sum(1 for check in checks if check["passed"])
     return {
