@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from .behavior import evidence_label
 from .models import extract_token_counts, tokens_recorded
 from .redact import sanitize_text, sanitize_value
 from .trace_diff import first_divergence, tool_signature
@@ -957,6 +958,56 @@ def regression_evidence_error(
     return None
 
 
+def _tool_hint_label(hint: Any) -> str:
+    # Reports may also be loaded from disk. Never echo a free-form evidence blob.
+    if not isinstance(hint, Mapping) or hint.get("source") != "tool_args":
+        return ""
+    kind = hint.get("kind")
+    tool = evidence_label(hint.get("tool"))
+    if kind == "missing_call":
+        return f"{tool} 未调用"
+    if kind == "ambiguous":
+        return f"{tool} 多次调用均未满足约束，无法唯一定位"
+    pos = hint.get("position")
+    if kind not in ("argument_mismatch", "missing_argument") or type(pos) is not int or pos < 1:
+        return ""
+    path = hint.get("path")
+    key = ".".join(evidence_label(k) for k in path[:6]) if isinstance(path, list) else ""
+    if hint.get("truncated"):
+        key += "…"
+    label = "缺失" if kind == "missing_argument" else "不匹配"
+    return f"第 {pos} 次工具调用 {tool} · 首个未满足的参数 {key}{label}"
+
+
+def _trial_summary(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Keep per-run observations separate. Trial numbers are not pairing keys."""
+    outcomes = record.get("trial_hard_passes") or []
+    rows: dict[tuple[int, str, str], dict[str, Any]] = {}
+    for item in record.get("trial_failures") or []:
+        if not isinstance(item, Mapping):
+            continue
+        trial = item.get("trial")
+        if type(trial) is not int or trial < 1 or (outcomes and trial > len(outcomes)):
+            continue
+        stage = sanitize_text(item.get("stage") or "?")
+        check = sanitize_text(item.get("check") or "?")
+        rows[trial, stage, check] = {
+            "trial": trial, "stage": stage, "check": check,
+            "level": sanitize_text(item.get("level") or "?"),
+        }
+        if check == "tool_args" and (label := _tool_hint_label(item.get("evidence"))):
+            rows[trial, stage, check]["hint"] = label
+    known = {row["trial"] for row in rows.values() if row["level"] in ("hard", "?")}
+    for trial, passed in enumerate(outcomes, 1):
+        if not passed and trial not in known:
+            rows[trial, "", ""] = {"trial": trial, "level": "hard"}
+    return {
+        "passed": sum(bool(value) for value in outcomes),
+        "total": len(outcomes),
+        "failures": [rows[key] for key in sorted(rows)],
+    }
+
+
 def compare_documents(
     baseline: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -1235,8 +1286,12 @@ def compare_documents(
         output_changed = raw_before_output != raw_after_output
         tools_changed = tool_signature(before_record) != tool_signature(after_record)
         state_changed = before_record.get("state") != after_record.get("state")
+        trials = {"baseline": _trial_summary(before_record), "candidate": _trial_summary(after_record)}
+        multi = any(side["total"] > 1 or any(row["trial"] > 1 for row in side["failures"])
+                    for side in trials.values())
         if (
             before_pass == after_pass
+            and (not multi or trials["baseline"]["failures"] == trials["candidate"]["failures"])
             and not output_changed
             and not tools_changed
             and not state_changed
@@ -1267,6 +1322,7 @@ def compare_documents(
                     if before_pass and not after_pass
                     else ("improved" if not before_pass and after_pass else "changed")
                 ),
+                **({"trial_summary": trials} if multi else {}),
                 "hard_pass_before": before_pass,
                 "hard_pass_after": after_pass,
                 "baseline_output": before_output,

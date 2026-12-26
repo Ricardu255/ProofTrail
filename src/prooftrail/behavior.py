@@ -3,11 +3,66 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
 from .models import CheckResult, EvalCase, NormalizedTrace, TraceEvent
+from .redact import is_sensitive_key
+
+
+def evidence_label(value: Any) -> str:
+    """Only emit short identifiers, never arbitrary arguments or error messages."""
+    if isinstance(value, str) and re.fullmatch(r"[\w.-]{1,64}", value) and not is_sensitive_key(value):
+        return value
+    return "[hidden]"
+
+
+def tool_failure_hint(check: CheckResult) -> dict[str, Any] | None:
+    """Describe the first unmet tool_args constraint, without guessing among repeated calls."""
+    if (check.layer, check.name) != ("behavior", "tool_args"):
+        return None
+    if not isinstance(check.expected, list) or not isinstance(check.actual, list):
+        return None
+    for rule in check.expected:
+        if not isinstance(rule, Mapping) or not isinstance(rule.get("args"), Mapping):
+            continue
+        tool = rule.get("tool")
+        matches = [
+            (pos, call.get("args")) for pos, call in enumerate(check.actual, 1)
+            if isinstance(call, Mapping) and call.get("tool") == tool
+        ]
+        expected = rule["args"]
+        if any(_matches_args(args, expected) for _, args in matches):
+            continue
+        hint: dict[str, Any] = {"tool": evidence_label(tool), "source": "tool_args"}
+        if len(matches) != 1:
+            hint["kind"] = "ambiguous" if matches else "missing_call"
+            return hint
+        position, actual = matches[0]
+        hint.update(position=position, kind="argument_mismatch")
+        path: list[str] = []
+        while isinstance(expected, Mapping) and isinstance(actual, Mapping):
+            key = next((k for k, v in expected.items()
+                        if k not in actual or not _matches_args(actual[k], v)), None)
+            if key is None:
+                break
+            if len(path) >= 6:
+                hint["truncated"] = True
+                break
+            label = evidence_label(key)
+            path.append(label)
+            if label == "[hidden]":
+                break
+            if key not in actual:
+                hint["kind"] = "missing_argument"
+                break
+            actual, expected = actual[key], expected[key]
+        hint["path"] = path
+        return hint
+    return None
+
 
 _SYSTEM_CONSTRAINT_KEYS = {
     "max_steps",

@@ -645,3 +645,9 @@ scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases
 - **加场景约束**：在 case 的 `metadata.tool_behavior` / `metadata.system_constraints` 中声明。
 - **加语义评判**：在 `prooftrail/semantic.py` 的 `CRITERIA` 中新增 rubric，并实现输入组装；结果自动进入 `llm_review` 与报告的建议指标表。
 - **换存储/报告**：`EvaluationEngine` 只依赖 `ResultStore` 的少量方法，报告层只消费 JSON 文档，可替换为其他后端或 HTML 看板。
+
+### 多轮失败如何定位
+
+同一用例运行三次，只有第二次退款金额传错时，版本对比中的 `case_diffs[].trial_summary` 会分别列出两版各自的通过次数、失败轮次、级别、阶段与检查名。Markdown 和 Web 对比页将这些信息与首轮轨迹分开展示。独立执行的轮次不能按序号直接配对。
+
+新运行的 `trial_failures` 对 `behavior/tool_args` 额外保留首个未满足约束的提示，最多一个工具位置和六层字段路径，不复制参数值。同名调用无法唯一定位时不提供调用序号。旧报告缺少细节时只展示已有信息。原始结果文件仍可能含业务数据，分享前请审查。
