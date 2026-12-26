@@ -553,6 +553,13 @@ class EvaluationEngine:
                         "authoritative": False,
                         "error": str(error),
                     }
+            if criteria:
+                # Samples are repeated judgements of trace 1, never separate executions.
+                llm_review["semantic_scope"] = {
+                    "executions": len(trial_hard_passes),
+                    "selected_trial": 1 if traces else None,
+                    "samples_per_criterion": self.semantic_samples,
+                }
             if self.reviewer and traces and any(not check.passed for check in checks):
                 diagnosis = diagnose_failure(case, traces[0], checks, self.reviewer)
                 if diagnosis:

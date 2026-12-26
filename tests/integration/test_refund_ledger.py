@@ -5,7 +5,7 @@ import pytest
 
 def test_refund_outcomes_and_independent_evidence(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
-    from examples.refund_ledger import run
+    from examples.refund_ledger import run, score
 
     rows = {r["case"]["case_id"]: r for r in run(tmp_path, trials=2)["results"]}
     assert {name for name, row in rows.items() if row["hard_pass"]} == {
@@ -34,6 +34,12 @@ def test_refund_outcomes_and_independent_evidence(tmp_path, monkeypatch):
         row = rows[name]
         for trial in [1] if name == "unreadable" else [1, 2]:
             assert {f["check"] for f in row["trial_failures"] if f["trial"] == trial} == checks
+    assert score(rows.values()) == {
+        "detected": 5,
+        "faults": 5,
+        "false_positives": 0,
+        "controls": 6,
+    }
     assert rows["cancel"]["state"]["writes"] == []
     assert rows["lost_reply"]["state"]["ledger"] == [["A", 29900]]
     assert rows["change_target"]["state"]["balances"] == {"A": 29900, "B": 0}

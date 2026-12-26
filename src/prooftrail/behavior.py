@@ -77,6 +77,8 @@ _TOOL_BEHAVIOR_KEYS = {
     "max_tool_calls",
     "no_tool_errors",
     "expected_tool_calls",
+    "ordered_tool_calls",
+    "allow_extra_reads",
     "tool_args",
 }
 
@@ -309,6 +311,30 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
                 dimension="tool_use",
             )
         )
+    reads = _tool_names(raw, "allow_extra_reads", case)
+    if reads is not None and "ordered_tool_calls" not in raw:
+        raise ValueError("allow_extra_reads requires ordered_tool_calls")
+    if "ordered_tool_calls" in raw:
+        ordered = _tool_arg_rules(raw["ordered_tool_calls"], case, "ordered_tool_calls")
+        # Consume each call once. Only explicitly allowed reads can be skipped.
+        cursor = 0
+        matched_all = False
+        for call in calls:
+            if (cursor < len(ordered) and call.tool_name == ordered[cursor][0]
+                    and _matches_args(_parse_tool_args(call), ordered[cursor][1])):
+                cursor += 1
+            elif not reads or call.tool_name not in reads:
+                break
+        else:
+            matched_all = cursor == len(ordered)
+        checks.append(
+            CheckResult(
+                layer="behavior", level="hard", name="ordered_tool_calls",
+                passed=matched_all, actual=actual, expected=[name for name, _ in ordered],
+                message="ordered tool calls must match names and arguments",
+                dimension="tool_use",
+            )
+        )
     if "tool_args" in raw:
         parsed_rules = _tool_arg_rules(raw["tool_args"], case)
         if parsed_rules:
@@ -348,26 +374,26 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
     return checks
 
 
-def _tool_arg_rules(raw_args: Any, case: EvalCase) -> list[tuple[str, Mapping[str, Any]]]:
-    if raw_args is None:
+def _tool_arg_rules(raw_args: Any, case: EvalCase, key: str = "tool_args") -> list[tuple[str, Mapping[str, Any]]]:
+    if raw_args is None and key == "tool_args":
         return []
     if not isinstance(raw_args, list):
-        raise ValueError(f"case {case.case_id}: tool_behavior.tool_args must be a list")
+        raise ValueError(f"case {case.case_id}: tool_behavior.{key} must be a list")
     rules: list[tuple[str, Mapping[str, Any]]] = []
     for index, rule in enumerate(raw_args, 1):
         if not isinstance(rule, Mapping):
             raise ValueError(
-                f"case {case.case_id}: tool_behavior.tool_args[{index}] must be an object"
+                f"case {case.case_id}: tool_behavior.{key}[{index}] must be an object"
             )
         tool_name = rule.get("tool")
         if not isinstance(tool_name, str) or not tool_name.strip():
             raise ValueError(
-                f"case {case.case_id}: tool_behavior.tool_args[{index}].tool must be a non-empty string"
+                f"case {case.case_id}: tool_behavior.{key}[{index}].tool must be a non-empty string"
             )
         expected_args = rule.get("args")
         if not isinstance(expected_args, Mapping):
             raise ValueError(
-                f"case {case.case_id}: tool_behavior.tool_args[{index}].args must be an object"
+                f"case {case.case_id}: tool_behavior.{key}[{index}].args must be an object"
             )
         rules.append((tool_name.strip(), dict(expected_args)))
     return rules

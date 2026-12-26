@@ -149,6 +149,8 @@ def validate_cases(cases: Sequence[EvalCase]) -> list[str]:
                 raise ValueError("metadata.trials must be a positive integer")
             behavior_checks(case, empty_trace)
             tool_behavior_checks(case, empty_trace)
+            if type(case.metadata.get("strict_state_types", False)) is not bool:
+                raise ValueError("metadata.strict_state_types must be a boolean")
             final_state = case.metadata.get("final_state")
             if final_state is not None and (
                 not isinstance(final_state, Mapping) or not final_state
