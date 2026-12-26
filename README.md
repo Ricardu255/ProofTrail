@@ -579,6 +579,8 @@ python scripts/verify_evidence.py --output evidence/verified-results.json
 
 CI（`.github/workflows/ci.yml`）在 Ubuntu / Windows × Python 3.11 / 3.12 上执行 lint、类型检查、测试，并上传可复现证据 JSON。
 
+独立的 Ubuntu 任务使用临时 PostgreSQL 16 验证同一用例的结果和复核记录更新后，能从新连接读回且没有重复记录。本地复现时安装 `.[dev,postgres]`，将 `PROOFTRAIL_TEST_DATABASE_URL` 指向专用测试库，然后运行 `python -m pytest -v tests/integration/test_postgres_store.py`。未配置该变量时仅跳过这项测试。
+
 ## License
 
 MIT License，详见 [LICENSE](LICENSE)。
