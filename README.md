@@ -677,3 +677,17 @@ scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases
 ~~~
 
 Markdown 报告逐项列出语义评审覆盖率。执行 3 次且对首轮打分 2 次时，送审覆盖为 1/3，有效评分最多 2/2。模型意见仍只供参考。退款示例分别统计预设业务故障检出和合法对照误报，账本不可读是单独的基础设施检查，未计入业务故障分母。
+
+### 按阶段控制发布
+
+在仓库根目录运行以下离线示例，先执行回归，再执行冒烟。可额外添加 `--full examples/cases/full.json` 启用第三阶段。
+
+~~~bash
+prooftrail release --adapter examples/adapters/replay_adapter.py --source offline --regression examples/cases/regression.json --smoke examples/cases/smoke.json --stage-gates examples/release-gates.json
+~~~
+
+配置文件按阶段名指定 `policy`。可在某一阶段同时指定相对配置文件目录的基线，例如 `{"regression":{"policy":{"regression":{"max_success_drop":0}},"baseline":"previous/results.json"}}`。基线需要符合结果格式并与当前任务使用相同数据集。请自行确保两版使用可比较的评测标准、模型配置和环境，保留对应快照。
+
+- 在执行第一个用例前检查各阶段配置。未知阶段、重复键、无效策略或缺失基线文件会返回 2。
+- 用例硬失败或阶段策略未通过都会停止后续调用并返回 1。查看 `release.json` 的 `stop_reason` 和该阶段的 `policy_gate` 可区分执行结果与放行结果。例如将回归的最少样本数改为 5 时，4 条全部通过仍应停止。
+- 未配置策略的阶段沿用原硬检查。全部放行返回 0。CI 使用本地固定样例，不访问真实模型。

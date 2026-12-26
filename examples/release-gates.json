@@ -1,0 +1,4 @@
+{
+  "regression": {"policy": {"min_cases": 4, "min_task_success_rate": 1}},
+  "smoke": {"policy": {"min_cases": 9}}
+}

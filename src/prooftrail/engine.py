@@ -25,6 +25,7 @@ from .models import (
     to_jsonable,
     trace_metric_row,
 )
+from .policy import evaluate_stage_gate, validate_stage_gates
 from .redact import redact_text
 from .rules import structure_checks
 from .semantic import JsonReviewer, diagnose_failure, evaluate_semantics
@@ -225,8 +226,13 @@ class EvaluationEngine:
         stages: Sequence[tuple[str, Sequence[EvalCase]]],
         source: str = "online",
         release_id: str | None = None,
+        *,
+        stage_gates: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         release_id = release_id or f"release-{uuid.uuid4().hex[:12]}"
+        gates = {} if stage_gates is None else stage_gates
+        validate_stage_gates(gates, {suite for suite, _ in stages})
+        stop_reason = None
         stage_results: list[dict[str, Any]] = []
         for suite, cases in stages:
             stage = self.run_suite(
@@ -236,13 +242,20 @@ class EvaluationEngine:
                 run_id=f"{release_id}-{suite}",
             )
             stage_results.append(stage)
+            if suite in gates:
+                stage["policy_gate"] = evaluate_stage_gate(stage, gates[suite])
             if stage["hard_failures"]:
+                stop_reason = "hard_failures"
+            elif stage.get("policy_gate", {}).get("status") == "failed":
+                stop_reason = "policy_gate"
+            if stop_reason:
                 break
-        status = "failed" if any(s["hard_failures"] for s in stage_results) else "passed"
+        status = "failed" if stop_reason else "passed"
         return {
             "release_id": release_id,
             "status": status,
             "stages": stage_results,
+            **({"stop_reason": stop_reason} if gates else {}),
         }
 
     # ------------------------------------------------------------------ internals

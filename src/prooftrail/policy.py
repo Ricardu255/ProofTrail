@@ -15,6 +15,7 @@ from .metrics import (
     regression_evidence_error,
     tool_error_evidence,
 )
+from .validation import collect_document_issues, validate_comparison_documents
 
 _TOP_LEVEL_KEYS = {
     "min_cases",
@@ -226,6 +227,53 @@ def evaluate_policy(
         "total": len(checks),
         "checks": checks,
     }
+
+
+def validate_stage_gates(
+    gates: Mapping[str, Any], suites: set[str]
+) -> None:
+    """Reject configuration errors in later stages before invoking the agent."""
+    if not isinstance(gates, Mapping):
+        raise ValueError("stage gates must be an object")
+    for suite, gate in gates.items():
+        if suite not in suites:
+            raise ValueError(f"unknown release stage: {suite}")
+        if not isinstance(gate, Mapping) or set(gate) - {"policy", "baseline"}:
+            raise ValueError(f"{suite}: expected policy and optional baseline")
+        policy = gate.get("policy")
+        if not isinstance(policy, Mapping) or not policy:
+            raise ValueError(f"{suite}: expected non-empty policy")
+        if "baseline" in gate and (
+            not isinstance(gate["baseline"], Mapping) or "regression" not in policy
+        ):
+            raise ValueError(f"{suite}: baseline requires a regression policy and run document")
+        if "baseline" in gate:
+            issues, _ = collect_document_issues(gate["baseline"], "baseline")
+            if issues:
+                raise ValueError(f"{suite}: invalid baseline ({issues[0]['code']})")
+        # Reuse the gate parser with no observations. Missing evidence is evaluated
+        # on the real run below, but invalid names, thresholds and types raise here.
+        parsed = evaluate_policy({}, policy, gate.get("baseline"))
+        if not parsed["total"]:
+            raise ValueError(f"{suite}: policy has no checks")
+
+
+def evaluate_stage_gate(document: Mapping[str, Any], gate: Mapping[str, Any]) -> dict[str, Any]:
+    baseline = gate.get("baseline")
+    if baseline is not None and validate_comparison_documents(baseline, document):
+        return {
+            "status": "failed", "passed": 0, "total": 1,
+            "checks": [{
+                "name": "require_same_dataset", "passed": False, "actual": None,
+                "expected": "valid results on the same dataset",
+                "reason": "incomparable_dataset",
+                "message": "Baseline and candidate must be valid and cover identical cases.",
+            }],
+        }
+    result = evaluate_policy(document, gate["policy"], baseline)
+    if baseline is not None:
+        result["baseline_run_id"] = baseline["run"].get("run_id")
+    return result
 
 
 def render_policy(result: Mapping[str, Any]) -> str:

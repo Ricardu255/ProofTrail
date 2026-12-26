@@ -76,6 +76,7 @@ def _build_parser() -> argparse.ArgumentParser:
     release.add_argument("--smoke", type=Path, required=True)
     release.add_argument("--full", type=Path)
     release.add_argument("--release-id", default=None)
+    release.add_argument("--stage-gates", type=Path, help="JSON policies by stage, with optional baseline paths")
 
     compare = commands.add_parser("compare", help="compare two results.json documents")
     compare.add_argument("--baseline", type=Path, required=True)
@@ -275,6 +276,29 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0 if passed else 1
 
 
+def _read_stage_gates(path: Path) -> dict[str, Any]:
+    def unique_values(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError(f"duplicate gate key: {key}")
+            result[key] = value
+        return result
+
+    gates = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_values)
+    if not isinstance(gates, dict) or not gates:
+        raise ValueError("expected a non-empty object of stage gates")
+    for name, gate in gates.items():
+        if isinstance(gate, dict) and "baseline" in gate:
+            filename = gate["baseline"]
+            if not isinstance(filename, str) or not filename.strip():
+                raise ValueError(f"{name}: baseline must be a file path")
+            gate["baseline"] = json.loads(
+                (path.parent / filename).read_text(encoding="utf-8"), object_pairs_hook=unique_values
+            )
+    return gates
+
+
 def _cmd_release(args: argparse.Namespace) -> int:
     suites: list[tuple[str, Sequence[Any]]] = [
         ("regression", load_cases(args.regression, "regression")),
@@ -289,7 +313,14 @@ def _cmd_release(args: argparse.Namespace) -> int:
         except (ValueError, FileNotFoundError, TypeError) as error:
             print(f"adapter error: {error}", file=sys.stderr)
             return 2
-        result = engine.run_release(suites, source=args.source, release_id=args.release_id)
+        try:
+            gates = _read_stage_gates(args.stage_gates) if args.stage_gates else None
+            result = engine.run_release(
+                suites, source=args.source, release_id=args.release_id, stage_gates=gates
+            )
+        except (ValueError, OSError, TypeError) as error:
+            print(f"release error: {error}", file=sys.stderr)
+            return 2
     finally:
         store.close()
     release_dir = args.output / result["release_id"]
@@ -297,12 +328,19 @@ def _cmd_release(args: argparse.Namespace) -> int:
     for stage in result["stages"]:
         artifacts = write_run_artifacts(stage, release_dir / stage["run_id"])
         _print_run_brief(stage, artifacts)
+        if "policy_gate" in stage:
+            print(render_policy(stage["policy_gate"]))
     (release_dir / "release.json").write_text(
         json.dumps(
             {
                 "release_id": result["release_id"],
                 "status": result["status"],
-                "stages": [stage["run"] for stage in result["stages"]],
+                **({"stop_reason": result["stop_reason"]} if gates else {}),
+                "stages": [
+                    {**stage["run"], "policy_gate": stage["policy_gate"]}
+                    if "policy_gate" in stage else stage["run"]
+                    for stage in result["stages"]
+                ],
             },
             ensure_ascii=False,
             indent=2,
