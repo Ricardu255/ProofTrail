@@ -147,6 +147,18 @@ def test_render_compare_shows_improved_reasons():
 
 def test_compare_mixed_verdict_when_quality_up_but_latency_worse():
     baseline = _compare_doc("v1", False)
+    baseline_record = baseline["results"][0]
+    baseline_record["trace"]["events"] = [
+        {
+            "module": "LLM",
+            "action": "answer",
+            "status": "ok",
+            "duration_ms": 0,
+            "fields": {},
+            "tokens": {},
+        }
+    ]
+    baseline["summary"] = summarize_records([baseline_record])
     candidate = _compare_doc("v2", True)
     record = candidate["results"][0]
     record["trace"]["events"] = [

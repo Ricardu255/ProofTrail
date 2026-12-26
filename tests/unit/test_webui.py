@@ -208,8 +208,9 @@ def test_ui_api_compares_with_previous_version_and_explains(client):
     assert status == 200 and second["status"] == "passed"
     assert second["previous_run_id"] == first["run_id"]
     comparison = second["comparison"]
-    assert comparison["verdict"] == "mixed"
+    assert comparison["verdict"] == "improved"
     assert comparison["dataset"]["match"] is True
+    assert comparison["metric_availability"]["p95_latency_ms"]["comparable"] is False
     stats = comparison["statistics"]
     assert stats["paired_cases"] == 1
     assert stats["delta"] == 1.0
@@ -239,7 +240,7 @@ def test_ui_api_compares_with_previous_version_and_explains(client):
     assert metric_reasons["task_success_rate"] == "任务成功率 0.0% → 100.0%"
     assert any(r["type"] == "dimension" and r["name"] == "correctness" for r in improved)
     regressed = comparison["reasons"]["regressed"]
-    assert any(r["type"] == "metric" for r in regressed)
+    assert not any(r["type"] == "metric" for r in regressed)
 
 
 def test_ui_api_with_steps_agent_and_policy(client, tmp_path):

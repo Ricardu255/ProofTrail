@@ -6,7 +6,14 @@ import json
 import math
 from pathlib import Path
 
-from prooftrail import EvalCase, EvaluationEngine, NormalizedTrace, ProjectAdapter, ResultStore
+from prooftrail import (
+    EvalCase,
+    EvaluationEngine,
+    NormalizedTrace,
+    ProjectAdapter,
+    ResultStore,
+    TraceEvent,
+)
 from prooftrail.adapters.simple import simple_adapter
 from prooftrail.cli import main
 from prooftrail.policy import evaluate_policy
@@ -174,7 +181,7 @@ def test_partial_missing_evidence_from_adapter_failures(tmp_path):
         return NormalizedTrace(
             trace_id=handle["trace_id"],
             final_output=handle["output"],
-            events=(),
+            events=(TraceEvent(module="LLM", action="answer", duration_ms=10.0),),
         )
 
     adapter = ProjectAdapter(name="partial", call_agent=call_agent, read_trace=read_trace)

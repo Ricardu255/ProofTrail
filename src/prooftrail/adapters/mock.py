@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from ..models import EvalCase, NormalizedTrace, ProjectAdapter, Rule, RunContext, TraceEvent
+from ..models import (
+    EvalCase,
+    NormalizedTrace,
+    ProjectAdapter,
+    Rule,
+    RunContext,
+    TraceEvent,
+    parse_duration_ms,
+)
 
 
 def _event_from_item(item: Mapping[str, Any]) -> TraceEvent:
@@ -29,15 +37,20 @@ def _event_from_item(item: Mapping[str, Any]) -> TraceEvent:
     if output not in ("", None):
         fields["output"] = output
     module = item.get("module") or ("Tool" if step_type == "tool" else "LLM")
+    parsed_duration = parse_duration_ms(item.get("duration_ms"))
+    duration_known = parsed_duration is not None and item.get("duration_known") is not False
+    raw_tokens = item.get("tokens")
+    tokens = dict(raw_tokens) if isinstance(raw_tokens, Mapping) else {}
     return TraceEvent(
         module=str(module),
         action=name,
         status="ok" if ok else "error",
-        duration_ms=float(item.get("duration_ms", 0.0)),
+        duration_ms=parsed_duration if parsed_duration is not None else 0.0,
         error=error,
         fields=fields,
-        tokens=dict(item.get("tokens") or {}),
+        tokens=tokens,
         reason=str(item.get("reason") or ""),
+        duration_known=duration_known,
     )
 
 

@@ -68,9 +68,6 @@ _VOLATILE_ID_PREFIXES = (
     "attempt",
 )
 _VOLATILE_VALUE_PARTS = ("timestamp", "duration", "latency", "elapsed", "nonce", "uuid", "guid")
-_RANDOM_ID_RE = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32}"
-)
 
 
 def _is_volatile_key(key: Any) -> bool:
@@ -151,8 +148,6 @@ def _clean_value(value: Any) -> Any:
         }
     if isinstance(value, (list, tuple)):
         return [_clean_value(item) for item in value]
-    if isinstance(value, str) and _RANDOM_ID_RE.fullmatch(value.strip()):
-        return "<random-id>"
     return value
 
 
@@ -269,13 +264,8 @@ def _args_description(tool: str, path: str, value: Any, *, hidden: bool) -> str:
     return f"{tool}: {path} ({shape}{suffix})"
 
 
-def _status_text(call: Mapping[str, Any], limit: int = 80) -> str:
-    if call.get("ok"):
-        return "ok"
-    status = str(call.get("status") or "error")
-    error = str(call.get("error") or "").replace("\n", " ")
-    text = f"{status}: {error}" if error else status
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+def _status_text(call: Mapping[str, Any]) -> str:
+    return "ok" if call.get("ok") else "error"
 
 
 def _base_result(
@@ -528,13 +518,12 @@ def _state_result(
     if not changes:
         return None
     path, old, new = changes[0]
-    sensitive = _is_sensitive_path(path)
-    old_text = "<redacted>" if sensitive else _excerpt(old)
-    new_text = "<redacted>" if sensitive else _excerpt(new)
+    old_text = _shape_text(old)
+    new_text = _shape_text(new)
     return _base_result(
         "final_state",
-        baseline=f"{path}: {old_text}",
-        candidate=f"{path}: {new_text}",
+        baseline=f"{path}: {old_text} (value hidden)",
+        candidate=f"{path}: {new_text} (value hidden)",
         step=None,
         trial=1,
         evidence_scope=_evidence_scope(baseline, candidate),
@@ -594,8 +583,8 @@ def first_divergence(
     if base_trace.final_output != cand_trace.final_output:
         return _base_result(
             "final_output",
-            baseline=_excerpt(base_trace.final_output),
-            candidate=_excerpt(cand_trace.final_output),
+            baseline=f"final_output: {_shape_text(base_trace.final_output)} (value hidden)",
+            candidate=f"final_output: {_shape_text(cand_trace.final_output)} (value hidden)",
             step=None,
             trial=1,
             evidence_scope=scope,

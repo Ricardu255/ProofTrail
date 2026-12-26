@@ -233,8 +233,9 @@ def test_final_state_is_checked_before_final_output():
     )
     output_diff = first_divergence(baseline, same_state)
     assert output_diff["category"] == "final_output"
-    assert "old" in output_diff["baseline"]
-    assert "new" in output_diff["candidate"]
+    assert "old" not in json.dumps(output_diff)
+    assert "new" not in json.dumps(output_diff)
+    assert "value hidden" in output_diff["baseline"]
 
 
 def test_missing_trace_and_identical_trace_are_different():
@@ -296,21 +297,23 @@ def test_compare_documents_embeds_first_divergence_without_changing_verdict():
     assert state_diff["state_changed"] is True
 
 
-def test_latency_only_change_is_visible_in_case_diff_but_not_as_visible_divergence():
+def test_latency_only_change_is_ignored_by_trace_diagnostics():
     baseline = _record(
         events=[_tool("query_order", {"order_id": "A1"}, duration=10.0)]
     )
     candidate = _record(
         events=[_tool("query_order", {"order_id": "A1"}, duration=900.0)]
     )
+    assert (
+        first_divergence(baseline, candidate)["category"] == "no_visible_divergence"
+    )
     comparison = compare_documents(_doc("base", [baseline]), _doc("cand", [candidate]))
     # The aggregate latency metric changes, so the comparison still reports the
-    # performance regression; the trace diagnostic ignores duration noise.
+    # performance regression; the trace diagnostic ignores duration noise and
+    # does not invent a visible case difference.
     assert comparison["metric_deltas"]["p95_latency_ms"] > 0
     assert comparison["verdict"] == "regressed"
-    assert len(comparison["case_diffs"]) == 1
-    diff = comparison["case_diffs"][0]["first_divergence"]
-    assert diff["category"] == "no_visible_divergence"
+    assert comparison["case_diffs"] == []
 
 
 def test_argument_only_change_through_compare_never_leaks_raw_values():

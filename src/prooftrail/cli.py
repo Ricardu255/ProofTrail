@@ -338,7 +338,11 @@ def _cmd_compare(args: argparse.Namespace) -> int:
     if not isinstance(baseline, dict) or not isinstance(candidate, dict):
         print("baseline/candidate error: result document must be a JSON object", file=sys.stderr)
         return 2
-    comparison = compare_documents(baseline, candidate)
+    try:
+        comparison = compare_documents(baseline, candidate)
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        print(f"comparison error: {error}", file=sys.stderr)
+        return 2
     if args.require_same_dataset and (comparison.get("dataset") or {}).get("match") is not True:
         print(
             "dataset mismatch: baseline and candidate do not share the same dataset_digest",
@@ -379,7 +383,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
             return 2
     try:
         result = evaluate_policy(document, policy, baseline)
-    except ValueError as error:
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
         print(f"policy error: {error}", file=sys.stderr)
         return 2
     text = render_policy(result)

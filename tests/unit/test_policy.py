@@ -23,6 +23,8 @@ def _doc(**overrides: Any) -> dict[str, Any]:
             "avg": 0.0,
             "pricing_configured": True,
             "pricing_source": "configured",
+            "input_price_configured": True,
+            "output_price_configured": True,
             "usage_known": True,
             "usage_cases": 10,
         },

@@ -105,7 +105,7 @@ def test_state_checks_apply_per_trial(tmp_path):
     assert failure["trial"] == 2
     assert failure["stage"] == "state"
     assert failure["check"] == "final_state:refunds"
-    assert "final state mismatch" in failure["message"]
+    assert "不符合预期" in failure["message"]
     assert record["soft_warning_count"] == 0
     assert doc["hard_failures"] == 1
     summary = doc["summary"]
@@ -269,7 +269,9 @@ def test_state_checks_later_trial_exception_preserves_earlier_evidence(tmp_path)
     assert failures[0]["trial"] == 2
     assert failures[0]["stage"] == "execution"
     assert failures[0]["check"] == "execution_error"
-    assert "second trial crashed" in failures[0]["message"]
+    assert "call_agent failed (RuntimeError)" in failures[0]["message"]
+    assert "not retried" in failures[0]["message"]
+    assert "second trial crashed" not in failures[0]["message"]
     assert any(
         not check["passed"] and check["name"] == "execution_error"
         for check in record["checks"]
@@ -278,7 +280,8 @@ def test_state_checks_later_trial_exception_preserves_earlier_evidence(tmp_path)
     assert doc["summary"]["tokens"]["usage_known"] is False
     report = render_markdown(doc)
     assert "第 2 次试验" in report
-    assert "second trial crashed" in report
+    assert "call_agent failed (RuntimeError)" in report
+    assert "second trial crashed" not in report
 
 
 def test_trial_failures_survive_store_reload_and_legacy_records_render(tmp_path):

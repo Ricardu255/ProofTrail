@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -10,6 +11,98 @@ from typing import Any
 
 from .html_report import render_html
 from .otel import write_otlp_export
+from .redact import redact_text, sanitize_text, sanitize_value
+
+_SAFE_EXECUTION_MESSAGE_RE = re.compile(
+    r"framework or adapter execution failed( \((?:call_agent|read_trace|read_state)\))?"
+)
+
+
+def _safe_review_check(check: Mapping[str, Any]) -> Mapping[str, Any]:
+    sanitized = sanitize_value(check)
+    if not isinstance(sanitized, Mapping):
+        return sanitized
+    name = str(sanitized.get("name") or "")
+    if name == "execution_error":
+        message = str(sanitized.get("message") or "")
+        if not _SAFE_EXECUTION_MESSAGE_RE.fullmatch(message):
+            message = "framework or adapter execution failed"
+        return {
+            **sanitized,
+            "actual": "execution failed",
+            "message": message,
+        }
+    if name == "check_error":
+        return {
+            **sanitized,
+            "actual": "checks failed",
+            "message": "framework check evaluation failed",
+        }
+    return sanitized
+
+
+def _safe_review_trial_failure(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    sanitized = sanitize_value(item)
+    if not isinstance(sanitized, Mapping):
+        return sanitized
+    stage = str(sanitized.get("stage") or "")
+    check = str(sanitized.get("check") or "")
+    if stage == "execution" and check == "execution_error":
+        return {**sanitized, "message": "framework or adapter execution failed"}
+    if stage == "checks" and check == "check_error":
+        return {**sanitized, "message": "framework check evaluation failed"}
+    return sanitized
+
+
+def _soft_review_items(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Soft/candidate failures across all trials, deduplicated per rule.
+
+    Top-level ``checks`` only describe the first trial (and consistency
+    checks); ``trial_failures`` carries every trial. Both are merged here so
+    the review queue and Markdown report share one selection rule.
+    """
+    items: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for check in record.get("checks", []) or []:
+        if not isinstance(check, Mapping):
+            continue
+        level = str(check.get("level") or "")
+        if level in {"soft", "candidate"} and not check.get("passed"):
+            stage = str(check.get("layer") or "")
+            name = str(check.get("name") or "")
+            items.setdefault(
+                (stage, name, level),
+                {
+                    "stage": stage,
+                    "check": name,
+                    "level": level,
+                    "message": sanitize_text(check.get("message") or check.get("actual") or ""),
+                    "trials": [],
+                },
+            )
+    for item in record.get("trial_failures") or []:
+        if not isinstance(item, Mapping):
+            continue
+        level = str(item.get("level") or "")
+        if level not in {"soft", "candidate"}:
+            continue
+        stage = str(item.get("stage") or "")
+        name = str(item.get("check") or "")
+        entry = items.setdefault(
+            (stage, name, level),
+            {
+                "stage": stage,
+                "check": name,
+                "level": level,
+                "message": sanitize_text(item.get("message") or ""),
+                "trials": [],
+            },
+        )
+        if item.get("message"):
+            entry["message"] = sanitize_text(item["message"])
+        trial = item.get("trial")
+        if trial not in entry["trials"]:
+            entry["trials"].append(trial)
+    return list(items.values())
 
 
 def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -19,17 +112,34 @@ def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     for record in document.get("results") or []:
         failed_checks = [check for check in record.get("checks", []) if not check.get("passed")]
         hard_failure = not record.get("hard_pass")
-        if not failed_checks and not hard_failure:
+        soft_items = _soft_review_items(record)
+        if not failed_checks and not hard_failure and not soft_items:
             continue
         case = record.get("case") or {}
+        trial_failures = [
+            _safe_review_trial_failure(item)
+            for item in (record.get("trial_failures") or [])
+            if isinstance(item, Mapping)
+        ]
+        trial_summary = "; ".join(
+            _format_trial_failure(item)
+            for item in trial_failures
+            if isinstance(item, Mapping)
+        )
         rows.append(
             {
                 "run_id": run.get("run_id"),
                 "case_id": case.get("case_id"),
                 "scenario": case.get("scenario"),
                 "auto_result": "hard_failure" if hard_failure else "review_candidate",
-                "failed_checks": failed_checks,
-                "llm_review": record.get("llm_review") or {},
+                "failed_checks": [
+                    _safe_review_check(check)
+                    for check in failed_checks
+                    if isinstance(check, Mapping)
+                ],
+                "trial_failures": trial_failures,
+                "trial_failure_summary": trial_summary,
+                "llm_review": sanitize_value(record.get("llm_review") or {}),
                 "human_decision": "",
                 "human_conclusion": "",
             }
@@ -263,23 +373,28 @@ def render_markdown(document: Mapping[str, Any]) -> str:
                 details = "; ".join(_format_trial_failure(item) for item in trial_failures)
             else:
                 details = "; ".join(
-                    f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
+                    f"{c.get('layer')}/{c.get('name')}: "
+                    f"{sanitize_text(c.get('message') or c.get('actual'))}"
                     for c in failed_checks
                 )
             failure_lines.append(
                 f"- `{case_id}` ({scenario}): {details or record.get('error') or 'failed'}"
             )
-        soft_failed = [
-            c
-            for c in failed_checks
-            if c.get("level") in {"soft", "candidate"}
-        ]
-        if soft_failed:
-            details = "; ".join(
-                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
-                for c in soft_failed
-            )
-            review_lines.append(f"- `{case_id}` ({scenario}): {details}")
+        soft_items = _soft_review_items(record)
+        if soft_items:
+            parts = []
+            for item in soft_items:
+                trials = [trial for trial in item.get("trials") or [] if trial is not None]
+                trial_label = (
+                    "第 " + "、".join(map(str, sorted(trials))) + " 次试验，"
+                    if trials
+                    else ""
+                )
+                parts.append(
+                    f"{trial_label}{item.get('stage')}/{item.get('check')}: "
+                    f"{item.get('message')}"
+                )
+            review_lines.append(f"- `{case_id}` ({scenario}): " + "; ".join(parts))
 
     lines += ["", "## Failed cases", ""]
     lines.extend(failure_lines or ["- None"])
@@ -306,7 +421,7 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     lines += ["", "## Suspected modules", ""]
     lines.extend([f"- `{name}`: {count}" for name, count in modules.most_common()] or ["- None"])
     lines.append("")
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def _format_compare_tools(tools: Any) -> str:
@@ -412,7 +527,20 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
         "| --- | ---: |",
     ]
     for metric, delta in (comparison.get("metric_deltas") or {}).items():
-        lines.append(f"| {metric} | {delta:+.4f} |")
+        if delta is None:
+            lines.append(f"| {metric} | n/a |")
+        else:
+            lines.append(f"| {metric} | {delta:+.4f} |")
+    availability = comparison.get("metric_availability") or {}
+    unavailable = [
+        (metric, info.get("reason") or "unavailable")
+        for metric, info in availability.items()
+        if isinstance(info, Mapping) and not info.get("comparable", True)
+    ]
+    if unavailable:
+        lines += ["", "### 不可比指标", ""]
+        for metric, reason in unavailable:
+            lines.append(f"- `{metric}`: {reason}")
     lines += ["", "## Dimension pass-rate deltas", ""]
     dims = comparison.get("dimension_deltas") or {}
     if dims:
@@ -489,7 +617,7 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                 lines.append("- 工具调用：未变化")
             lines.append("")
     lines.append("")
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def _format_trial_failure(item: Mapping[str, Any]) -> str:

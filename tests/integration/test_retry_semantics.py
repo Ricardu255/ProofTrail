@@ -108,7 +108,10 @@ def test_read_state_failure_rereads_state_only_and_preserves_trace(tmp_path):
     assert record2["trace"]["trace_id"] == "trace-preserved"
     assert record2["traces_count"] == 1
     assert "state always broken" in (record2["error"] or "")
-    assert any("state always broken" in item["message"] for item in record2["trial_failures"])
+    failure_messages = [item["message"] for item in record2["trial_failures"]]
+    assert any("read_state failed (RuntimeError)" in message for message in failure_messages)
+    assert any("retry budget exhausted" in message for message in failure_messages)
+    assert all("state always broken" not in message for message in failure_messages)
 
 
 def test_non_rereadable_adapter_stops_and_reports_reason(tmp_path):

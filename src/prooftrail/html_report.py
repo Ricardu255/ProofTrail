@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
+from .redact import redact_text, sanitize_text, sanitize_value
+
 _CSS = """
 :root{
   color-scheme:dark;
@@ -221,7 +223,7 @@ _LEVEL_LABEL = {"hard": "硬门禁", "soft": "软告警", "candidate": "复核�
 
 
 def _esc(value: Any) -> str:
-    return escape(str(value))
+    return escape(sanitize_text(value))
 
 
 def _pct(value: float) -> str:
@@ -391,7 +393,11 @@ def _case_card(record: Mapping[str, Any]) -> str:
     if final_output is None:
         final_output = ""
     elif not isinstance(final_output, str):
-        final_output = json.dumps(final_output, ensure_ascii=False, sort_keys=True)
+        final_output = json.dumps(
+            sanitize_value(final_output), ensure_ascii=False, sort_keys=True
+        )
+    else:
+        final_output = sanitize_text(final_output)
     trial_failures = record.get("trial_failures") or []
     if failed:
         brief = "；".join(str(check.get("message") or check.get("name")) for check in failed)
@@ -499,7 +505,7 @@ def render_html(document: Mapping[str, Any]) -> str:
                     for item in (record.get("trial_failures") or [])
                     if isinstance(item, Mapping)
                 )
-            failures.append((case_id, scenario, record.get("error") or detail or "未通过"))
+            failures.append((case_id, scenario, detail or "未通过"))
         elif failed_checks or int(record.get("soft_warning_count", 0) or 0) > 0:
             detail = "; ".join(
                 f"{check.get('name')}: {check.get('message') or check.get('name')}"
@@ -946,4 +952,4 @@ def render_html(document: Mapping[str, Any]) -> str:
 </script>"""
     )
     parts.append("</body></html>")
-    return "\n".join(parts)
+    return redact_text("\n".join(parts))

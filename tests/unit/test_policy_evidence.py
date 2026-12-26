@@ -42,6 +42,8 @@ def _summary(**overrides):
             "estimated": True,
             "pricing_configured": True,
             "pricing_source": "configured",
+            "input_price_configured": True,
+            "output_price_configured": True,
             "usage_known": True,
             "usage_cases": 2,
         },
@@ -86,7 +88,7 @@ def test_valid_zero_evidence_and_boundary_values_pass():
                         "total_cases": 2,
                     }
                 },
-                cost={"avg": 0.0, "pricing_configured": True, "usage_known": True, "usage_cases": 2},
+                cost={"avg": 0.0, "pricing_configured": True, "input_price_configured": True, "output_price_configured": True, "usage_known": True, "usage_cases": 2},
                 tools={"total_calls": 3, "failed_calls": 0, "error_rate": 0.0},
             )
         ),
@@ -108,7 +110,7 @@ def test_valid_zero_evidence_and_boundary_values_pass():
                         "total_cases": 2,
                     }
                 },
-                cost={"avg": 0.5, "pricing_configured": True, "usage_known": True, "usage_cases": 2},
+                cost={"avg": 0.5, "pricing_configured": True, "input_price_configured": True, "output_price_configured": True, "usage_known": True, "usage_cases": 2},
                 tools={"total_calls": 2, "error_rate": 0.05},
             )
         ),
@@ -127,7 +129,7 @@ def test_valid_zero_evidence_and_boundary_values_pass():
                         "total_cases": 2,
                     }
                 },
-                cost={"avg": 0.51, "pricing_configured": True, "usage_known": True, "usage_cases": 2},
+                cost={"avg": 0.51, "pricing_configured": True, "input_price_configured": True, "output_price_configured": True, "usage_known": True, "usage_cases": 2},
                 tools={"total_calls": 2, "error_rate": 0.06},
             )
         ),
@@ -148,6 +150,8 @@ def test_zero_cost_distinguishes_configured_free_pricing_from_unconfigured_and_u
                     "avg": 0.0,
                     "pricing_configured": True,
                     "pricing_source": "configured",
+                    "input_price_configured": True,
+                    "output_price_configured": True,
                     "usage_known": True,
                     "usage_cases": 2,
                 }
@@ -164,6 +168,8 @@ def test_zero_cost_distinguishes_configured_free_pricing_from_unconfigured_and_u
                     "avg": 0.0,
                     "pricing_configured": False,
                     "pricing_source": "unconfigured",
+                    "input_price_configured": False,
+                    "output_price_configured": False,
                     "usage_known": True,
                     "usage_cases": 2,
                 }
@@ -183,6 +189,8 @@ def test_zero_cost_distinguishes_configured_free_pricing_from_unconfigured_and_u
                 cost={
                     "avg": 0.0,
                     "pricing_configured": True,
+                    "input_price_configured": True,
+                    "output_price_configured": True,
                     "usage_known": False,
                     "usage_cases": 1,
                 },
@@ -217,6 +225,8 @@ def test_partial_coverage_blocks_latency_and_cost():
                 cost={
                     "avg": 0.0,
                     "pricing_configured": True,
+                    "input_price_configured": True,
+                    "output_price_configured": True,
                     "usage_known": True,
                     "usage_cases": 1,
                 },

@@ -81,6 +81,17 @@ def _number_value(value: Any, path: str) -> tuple[float | None, str | None]:
     return number, None
 
 
+def _validate_metric_number(
+    value: Any, path: str, side: str, issues: list[dict[str, str]]
+) -> None:
+    number, error = _number_value(value, path)
+    if error is not None or number is None:
+        issues.append(_issue(side, "invalid_metric", error or f"{path} is invalid"))
+        return
+    if number < 0:
+        issues.append(_issue(side, "invalid_metric", f"{path} must be a non-negative number"))
+
+
 def collect_document_issues(
     document: Mapping[str, Any], side: str
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
@@ -173,6 +184,71 @@ def collect_document_issues(
             _issue(side, "missing_record_fields", f"record(s) missing required field(s): {details}")
         )
 
+    for index, record in enumerate(results):
+        if not isinstance(record, Mapping):
+            continue
+        hard_pass = record.get("hard_pass")
+        if not isinstance(hard_pass, bool):
+            continue
+        failure_evidence: list[str] = []
+        record_error = record.get("error")
+        if record_error is not None and record_error != "":
+            failure_evidence.append("error")
+        checks = record.get("checks")
+        if isinstance(checks, list):
+            for check in checks:
+                if (
+                    isinstance(check, Mapping)
+                    and check.get("level") == "hard"
+                    and not check.get("passed", False)
+                ):
+                    failure_evidence.append("checks")
+                    break
+        trial_outcomes = record.get("trial_hard_passes")
+        trial_valid = False
+        if "trial_hard_passes" in record:
+            if (
+                not isinstance(trial_outcomes, list)
+                or not trial_outcomes
+                or any(type(value) is not bool for value in trial_outcomes)
+            ):
+                issues.append(
+                    _issue(
+                        side,
+                        "invalid_trial_hard_passes",
+                        f"results[{index}].trial_hard_passes must be a non-empty list of booleans",
+                    )
+                )
+            else:
+                trial_valid = True
+                if any(value is False for value in trial_outcomes):
+                    failure_evidence.append("trial_hard_passes")
+        if hard_pass is True and failure_evidence:
+            issues.append(
+                _issue(
+                    side,
+                    "hard_pass_conflict",
+                    f"results[{index}].hard_pass=true contradicts "
+                    + ", ".join(sorted(set(failure_evidence))),
+                )
+            )
+        elif (
+            hard_pass is False
+            and not failure_evidence
+            and isinstance(checks, list)
+            and "trial_hard_passes" in record
+            and trial_valid
+            and trial_outcomes is not None
+            and all(value is True for value in trial_outcomes)
+        ):
+            issues.append(
+                _issue(
+                    side,
+                    "hard_pass_conflict",
+                    f"results[{index}].hard_pass=false but no hard failure evidence is present",
+                )
+            )
+
     if not structural_problem and cases:
         manifest = case_manifest(cases)
         digest = manifest_digest(manifest)
@@ -203,6 +279,29 @@ def collect_document_issues(
     all_hard_valid = len(hard_pass_values) == total
     computed_passes = sum(1 for value in hard_pass_values if value)
     computed_failures = total - computed_passes
+    effective_status = None
+    run_status_value = run.get("status")
+    top_status_value = document.get("status")
+    if isinstance(run_status_value, str) and run_status_value in _COMPLETED_STATUSES:
+        effective_status = run_status_value
+    elif isinstance(top_status_value, str) and top_status_value in _COMPLETED_STATUSES:
+        effective_status = top_status_value
+    if effective_status == "failed" and all_hard_valid and computed_failures == 0:
+        issues.append(
+            _issue(
+                side,
+                "status_hard_failures_mismatch",
+                "status is 'failed' but hard_failures is 0",
+            )
+        )
+    elif effective_status == "passed" and all_hard_valid and computed_failures > 0:
+        issues.append(
+            _issue(
+                side,
+                "status_hard_failures_mismatch",
+                f"status is 'passed' but hard_failures is {computed_failures}",
+            )
+        )
 
     run_case_count = run.get("case_count")
     if "case_count" not in run:
@@ -331,6 +430,90 @@ def collect_document_issues(
                             f"results value {expected_rate}",
                         )
                     )
+        latency_summary = summary.get("latency")
+        if "latency" in summary and latency_summary is not None:
+            if not isinstance(latency_summary, Mapping):
+                issues.append(_issue(side, "invalid_metric", "summary.latency must be an object"))
+            else:
+                for group_name in ("agent", "wall"):
+                    if group_name not in latency_summary:
+                        continue
+                    group = latency_summary.get(group_name)
+                    if not isinstance(group, Mapping):
+                        issues.append(
+                            _issue(
+                                side,
+                                "invalid_metric",
+                                f"summary.latency.{group_name} must be an object",
+                            )
+                        )
+                        continue
+                    for metric_key in ("mean_ms", "p50_ms", "p95_ms"):
+                        if metric_key in group and group[metric_key] is not None:
+                            _validate_metric_number(
+                                group[metric_key],
+                                f"summary.latency.{group_name}.{metric_key}",
+                                side,
+                                issues,
+                            )
+        tokens_summary = summary.get("tokens")
+        if "tokens" in summary and tokens_summary is not None:
+            if not isinstance(tokens_summary, Mapping):
+                issues.append(_issue(side, "invalid_metric", "summary.tokens must be an object"))
+            else:
+                for metric_key in ("input", "output", "total", "avg_total"):
+                    if metric_key in tokens_summary and tokens_summary[metric_key] is not None:
+                        _validate_metric_number(
+                            tokens_summary[metric_key],
+                            f"summary.tokens.{metric_key}",
+                            side,
+                            issues,
+                        )
+        cost_summary = summary.get("cost")
+        if "cost" in summary and cost_summary is not None:
+            if not isinstance(cost_summary, Mapping):
+                issues.append(_issue(side, "invalid_metric", "summary.cost must be an object"))
+            else:
+                for metric_key in ("total", "avg"):
+                    if metric_key in cost_summary and cost_summary[metric_key] is not None:
+                        _validate_metric_number(
+                            cost_summary[metric_key],
+                            f"summary.cost.{metric_key}",
+                            side,
+                            issues,
+                        )
+        checks_summary = summary.get("checks")
+        if "checks" in summary and checks_summary is not None:
+            if not isinstance(checks_summary, Mapping):
+                issues.append(_issue(side, "invalid_metric", "summary.checks must be an object"))
+            else:
+                by_dimension = checks_summary.get("by_dimension")
+                if by_dimension is not None and not isinstance(by_dimension, Mapping):
+                    issues.append(
+                        _issue(
+                            side,
+                            "invalid_metric",
+                            "summary.checks.by_dimension must be an object",
+                        )
+                    )
+                elif isinstance(by_dimension, Mapping):
+                    for dim_name, dim_stats in by_dimension.items():
+                        if not isinstance(dim_stats, Mapping):
+                            issues.append(
+                                _issue(
+                                    side,
+                                    "invalid_metric",
+                                    f"summary.checks.by_dimension.{dim_name} must be an object",
+                                )
+                            )
+                            continue
+                        if "pass_rate" in dim_stats and dim_stats["pass_rate"] is not None:
+                            _validate_metric_number(
+                                dim_stats["pass_rate"],
+                                f"summary.checks.by_dimension.{dim_name}.pass_rate",
+                                side,
+                                issues,
+                            )
         if "soft_warning_total" in summary:
             soft_total = summary.get("soft_warning_total")
             if type(soft_total) is not int or soft_total < 0:

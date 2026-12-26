@@ -6,7 +6,14 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from .metrics import compare_documents
+from .metrics import (
+    compare_documents,
+    cost_evidence,
+    latency_evidence,
+    metric_int,
+    metric_ratio,
+    tool_error_evidence,
+)
 
 _TOP_LEVEL_KEYS = {
     "min_cases",
@@ -84,7 +91,7 @@ def evaluate_policy(
                 "missing evidence: summary.cases is unavailable",
             )
         else:
-            actual_cases = _metric_int(summary["cases"], "summary.cases")
+            actual_cases = metric_int(summary["cases"], "summary.cases")
             add("min_cases", actual_cases >= minimum, actual_cases, f">= {minimum}")
 
     if "min_task_success_rate" in policy:
@@ -97,7 +104,7 @@ def evaluate_policy(
                 "missing evidence: summary.task_success_rate is unavailable",
             )
         else:
-            rate = _metric_ratio(
+            rate = metric_ratio(
                 summary["task_success_rate"], "summary.task_success_rate"
             )
             add("min_task_success_rate", rate >= threshold, rate, f">= {threshold}")
@@ -112,14 +119,14 @@ def evaluate_policy(
                 "missing evidence: summary.soft_warning_total is unavailable",
             )
         else:
-            warnings = _metric_int(
+            warnings = metric_int(
                 summary["soft_warning_total"], "summary.soft_warning_total"
             )
             add("max_soft_warnings", warnings <= maximum, warnings, f"<= {maximum}")
 
     if "max_p95_latency_ms" in policy:
         maximum_ms = _number(policy["max_p95_latency_ms"], "max_p95_latency_ms")
-        latency, reason, message = _latency_evidence(summary)
+        latency, reason, message = latency_evidence(summary)
         if latency is None:
             add_missing("max_p95_latency_ms", f"<= {maximum_ms}", reason, message)
         else:
@@ -127,7 +134,7 @@ def evaluate_policy(
 
     if "max_avg_cost" in policy:
         maximum_cost = _number(policy["max_avg_cost"], "max_avg_cost")
-        avg_cost, reason, message = _cost_evidence(summary)
+        avg_cost, reason, message = cost_evidence(summary)
         if avg_cost is None:
             add_missing("max_avg_cost", f"<= {maximum_cost}", reason, message)
         else:
@@ -141,7 +148,7 @@ def evaluate_policy(
 
     if "max_tool_error_rate" in policy:
         maximum_rate = _ratio(policy["max_tool_error_rate"], "max_tool_error_rate")
-        error_rate, reason, message = _tool_error_evidence(summary)
+        error_rate, reason, message = tool_error_evidence(summary)
         if error_rate is None:
             add_missing("max_tool_error_rate", f"<= {maximum_rate}", reason, message)
         else:
@@ -222,166 +229,6 @@ def evaluate_policy(
     }
 
 
-def _latency_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
-    latency = summary.get("latency")
-    if not isinstance(latency, Mapping):
-        return None, "missing_evidence", "missing evidence: summary.latency is unavailable"
-    agent = latency.get("agent")
-    if not isinstance(agent, Mapping):
-        return None, "missing_evidence", "missing evidence: summary.latency.agent is unavailable"
-    if "p95_ms" not in agent or agent["p95_ms"] is None:
-        return (
-            None,
-            "missing_evidence",
-            "missing evidence: summary.latency.agent.p95_ms is unavailable",
-        )
-    p95 = _metric_non_negative_number(agent["p95_ms"], "summary.latency.agent.p95_ms")
-    if "samples" in agent and agent["samples"] is not None:
-        samples = _metric_int(agent["samples"], "summary.latency.agent.samples")
-        if samples <= 0:
-            return None, "missing_evidence", "missing evidence: latency has 0 observed samples"
-        covered = agent.get("covered_cases")
-        total_cases = agent.get("total_cases")
-        if covered is not None:
-            covered = _metric_int(covered, "summary.latency.agent.covered_cases")
-        if total_cases is not None:
-            total_cases = _metric_int(total_cases, "summary.latency.agent.total_cases")
-        if total_cases is not None:
-            if total_cases <= 0:
-                return None, "missing_evidence", "missing evidence: run has no cases"
-            if covered is not None and covered != total_cases:
-                return (
-                    None,
-                    "incomplete_samples",
-                    f"latency evidence is incomplete: covered_cases={covered}/{total_cases}",
-                )
-        return p95, "ok", ""
-    # Older reports have no per-case coverage, but events_total can still prove
-    # that latency events were observed (including a measured zero).
-    if "events_total" in summary and summary["events_total"] is not None:
-        events_total = _metric_int(summary["events_total"], "summary.events_total")
-        if events_total <= 0:
-            return (
-                None,
-                "missing_evidence",
-                "missing evidence: latency has 0 observed events (events_total=0)",
-            )
-        return p95, "ok", ""
-    return (
-        None,
-        "missing_evidence",
-        "missing evidence: latency sample coverage is not recorded in this report",
-    )
-
-
-def _cost_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
-    cost = summary.get("cost")
-    if not isinstance(cost, Mapping):
-        return None, "missing_evidence", "missing evidence: summary.cost is unavailable"
-    if "avg" not in cost or cost["avg"] is None:
-        return None, "missing_evidence", "missing evidence: summary.cost.avg is unavailable"
-    avg_cost = _metric_non_negative_number(cost["avg"], "summary.cost.avg")
-
-    if "pricing_configured" in cost and cost["pricing_configured"] is not None:
-        pricing_configured = cost["pricing_configured"]
-        if not isinstance(pricing_configured, bool):
-            raise ValueError("summary.cost.pricing_configured must be a boolean")
-    elif "pricing_source" in cost and cost["pricing_source"] is not None:
-        source = cost["pricing_source"]
-        if not isinstance(source, str):
-            raise ValueError("summary.cost.pricing_source must be a string")
-        pricing_configured = source == "configured"
-    else:
-        return (
-            None,
-            "missing_pricing",
-            "missing pricing evidence: report does not record whether unit prices were configured",
-        )
-    if not pricing_configured:
-        return (
-            None,
-            "missing_pricing",
-            "cost is not a configured estimate: pricing_source=unconfigured",
-        )
-
-    tokens = summary.get("tokens")
-    tokens_map = tokens if isinstance(tokens, Mapping) else {}
-    usage_known: bool | None = None
-    if "usage_known" in cost and cost["usage_known"] is not None:
-        flag = cost["usage_known"]
-        if not isinstance(flag, bool):
-            raise ValueError("summary.cost.usage_known must be a boolean")
-        usage_known = flag
-    elif "usage_known" in tokens_map and tokens_map["usage_known"] is not None:
-        flag = tokens_map["usage_known"]
-        if not isinstance(flag, bool):
-            raise ValueError("summary.tokens.usage_known must be a boolean")
-        usage_known = flag
-    if usage_known is None:
-        return (
-            None,
-            "missing_evidence",
-            "missing usage evidence: report does not record token usage coverage",
-        )
-    cost_covered = cost.get("usage_cases")
-    tokens_covered = tokens_map.get("covered_cases")
-    total_cases = tokens_map.get("total_cases")
-    if cost_covered is not None:
-        cost_covered = _metric_int(cost_covered, "summary.cost.usage_cases")
-    if tokens_covered is not None:
-        tokens_covered = _metric_int(tokens_covered, "summary.tokens.covered_cases")
-    if total_cases is not None:
-        total_cases = _metric_int(total_cases, "summary.tokens.total_cases")
-    covered = cost_covered if cost_covered is not None else tokens_covered
-    if not usage_known:
-        detail = (
-            f" (covered_cases={covered}/{total_cases})"
-            if covered is not None and total_cases is not None
-            else ""
-        )
-        return (
-            None,
-            "incomplete_samples",
-            "token usage evidence is incomplete" + detail,
-        )
-    if total_cases is not None and total_cases > 0:
-        for value in (cost_covered, tokens_covered):
-            if value is not None and value != total_cases:
-                return (
-                    None,
-                    "incomplete_samples",
-                    f"token usage evidence is incomplete: covered_cases={value}/{total_cases}",
-                )
-    return avg_cost, "ok", "cost estimated from configured pricing"
-
-
-def _tool_error_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
-    tools = summary.get("tools")
-    if not isinstance(tools, Mapping):
-        return None, "missing_evidence", "missing evidence: summary.tools is unavailable"
-    if "total_calls" not in tools or tools["total_calls"] is None:
-        return (
-            None,
-            "missing_evidence",
-            "missing evidence: summary.tools.total_calls is unavailable",
-        )
-    total_calls = _metric_int(tools["total_calls"], "summary.tools.total_calls")
-    if total_calls == 0:
-        return (
-            None,
-            "no_samples",
-            "no tool calls recorded (total_calls=0); tool error rate has no samples",
-        )
-    if "error_rate" not in tools or tools["error_rate"] is None:
-        return (
-            None,
-            "missing_evidence",
-            "missing evidence: summary.tools.error_rate is unavailable",
-        )
-    error_rate = _metric_ratio(tools["error_rate"], "summary.tools.error_rate")
-    return error_rate, "ok", ""
-
-
 def render_policy(result: Mapping[str, Any]) -> str:
     lines = [
         f"# Policy Gate — {result.get('status', 'unknown')}",
@@ -419,26 +266,4 @@ def _ratio(value: Any, name: str) -> float:
     number = _number(value, name)
     if number > 1:
         raise ValueError(f"{name} must be between 0 and 1")
-    return number
-
-
-def _metric_int(value: Any, path: str) -> int:
-    if type(value) is not int or value < 0:
-        raise ValueError(f"{path} must be a non-negative integer")
-    return value
-
-
-def _metric_non_negative_number(value: Any, path: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError(f"{path} must be a non-negative number")
-    number = float(value)
-    if not math.isfinite(number) or number < 0:
-        raise ValueError(f"{path} must be a non-negative finite number")
-    return number
-
-
-def _metric_ratio(value: Any, path: str) -> float:
-    number = _metric_non_negative_number(value, path)
-    if number > 1:
-        raise ValueError(f"{path} must be between 0 and 1")
     return number
