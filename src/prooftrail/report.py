@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
@@ -10,6 +11,98 @@ from typing import Any
 
 from .html_report import render_html
 from .otel import write_otlp_export
+from .redact import redact_text, sanitize_text, sanitize_value
+
+_SAFE_EXECUTION_MESSAGE_RE = re.compile(
+    r"framework or adapter execution failed( \((?:call_agent|read_trace|read_state)\))?"
+)
+
+
+def _safe_review_check(check: Mapping[str, Any]) -> Mapping[str, Any]:
+    sanitized = sanitize_value(check)
+    if not isinstance(sanitized, Mapping):
+        return sanitized
+    name = str(sanitized.get("name") or "")
+    if name == "execution_error":
+        message = str(sanitized.get("message") or "")
+        if not _SAFE_EXECUTION_MESSAGE_RE.fullmatch(message):
+            message = "framework or adapter execution failed"
+        return {
+            **sanitized,
+            "actual": "execution failed",
+            "message": message,
+        }
+    if name == "check_error":
+        return {
+            **sanitized,
+            "actual": "checks failed",
+            "message": "framework check evaluation failed",
+        }
+    return sanitized
+
+
+def _safe_review_trial_failure(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    sanitized = sanitize_value(item)
+    if not isinstance(sanitized, Mapping):
+        return sanitized
+    stage = str(sanitized.get("stage") or "")
+    check = str(sanitized.get("check") or "")
+    if stage == "execution" and check == "execution_error":
+        return {**sanitized, "message": "framework or adapter execution failed"}
+    if stage == "checks" and check == "check_error":
+        return {**sanitized, "message": "framework check evaluation failed"}
+    return sanitized
+
+
+def _soft_review_items(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Soft/candidate failures across all trials, deduplicated per rule.
+
+    Top-level ``checks`` only describe the first trial (and consistency
+    checks); ``trial_failures`` carries every trial. Both are merged here so
+    the review queue and Markdown report share one selection rule.
+    """
+    items: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for check in record.get("checks", []) or []:
+        if not isinstance(check, Mapping):
+            continue
+        level = str(check.get("level") or "")
+        if level in {"soft", "candidate"} and not check.get("passed"):
+            stage = str(check.get("layer") or "")
+            name = str(check.get("name") or "")
+            items.setdefault(
+                (stage, name, level),
+                {
+                    "stage": stage,
+                    "check": name,
+                    "level": level,
+                    "message": sanitize_text(check.get("message") or check.get("actual") or ""),
+                    "trials": [],
+                },
+            )
+    for item in record.get("trial_failures") or []:
+        if not isinstance(item, Mapping):
+            continue
+        level = str(item.get("level") or "")
+        if level not in {"soft", "candidate"}:
+            continue
+        stage = str(item.get("stage") or "")
+        name = str(item.get("check") or "")
+        entry = items.setdefault(
+            (stage, name, level),
+            {
+                "stage": stage,
+                "check": name,
+                "level": level,
+                "message": sanitize_text(item.get("message") or ""),
+                "trials": [],
+            },
+        )
+        if item.get("message"):
+            entry["message"] = sanitize_text(item["message"])
+        trial = item.get("trial")
+        if trial not in entry["trials"]:
+            entry["trials"].append(trial)
+    return list(items.values())
 
 
 def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -19,17 +112,34 @@ def build_review_queue(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     for record in document.get("results") or []:
         failed_checks = [check for check in record.get("checks", []) if not check.get("passed")]
         hard_failure = not record.get("hard_pass")
-        if not failed_checks and not hard_failure:
+        soft_items = _soft_review_items(record)
+        if not failed_checks and not hard_failure and not soft_items:
             continue
         case = record.get("case") or {}
+        trial_failures = [
+            _safe_review_trial_failure(item)
+            for item in (record.get("trial_failures") or [])
+            if isinstance(item, Mapping)
+        ]
+        trial_summary = "; ".join(
+            _format_trial_failure(item)
+            for item in trial_failures
+            if isinstance(item, Mapping)
+        )
         rows.append(
             {
                 "run_id": run.get("run_id"),
                 "case_id": case.get("case_id"),
                 "scenario": case.get("scenario"),
                 "auto_result": "hard_failure" if hard_failure else "review_candidate",
-                "failed_checks": failed_checks,
-                "llm_review": record.get("llm_review") or {},
+                "failed_checks": [
+                    _safe_review_check(check)
+                    for check in failed_checks
+                    if isinstance(check, Mapping)
+                ],
+                "trial_failures": trial_failures,
+                "trial_failure_summary": trial_summary,
+                "llm_review": sanitize_value(record.get("llm_review") or {}),
                 "human_decision": "",
                 "human_conclusion": "",
             }
@@ -104,6 +214,18 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     tools = summary.get("tools") or {}
     reliability = summary.get("reliability") or {}
     sequence = tools.get("sequence_match") or {}
+    pricing_configured = cost.get("pricing_configured")
+    if pricing_configured is None and "pricing_source" in cost:
+        pricing_configured = cost.get("pricing_source") == "configured"
+    pricing_label = (
+        "configured" if pricing_configured is True
+        else ("unconfigured" if pricing_configured is False else "unknown")
+    )
+    usage_known = tokens.get("usage_known", cost.get("usage_known"))
+    usage_label = (
+        "known" if usage_known is True
+        else ("unknown" if usage_known is False else "unknown")
+    )
 
     lines += [
         "",
@@ -129,7 +251,11 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             f"| Tokens | input {tokens.get('input', 0)}, output {tokens.get('output', 0)}, "
             f"avg/case {tokens.get('avg_total', 0)} |"
         ),
-        f"| Estimated cost | total {cost.get('total', 0)} {cost.get('currency', '')}, avg/case {cost.get('avg', 0)} |",
+        (
+            f"| Estimated cost (by configured pricing) | total {cost.get('total', 0)} "
+            f"{cost.get('currency', '')}, avg/case {cost.get('avg', 0)} "
+            f"· pricing={pricing_label} · usage={usage_label} |"
+        ),
         (
             f"| Tool usage | calls {tools.get('total_calls', 0)}, "
             f"avg/case {tools.get('avg_calls_per_case', 0)}, error rate {_pct(float(tools.get('error_rate', 0.0)))} |"
@@ -170,13 +296,15 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             f"- Status: **{policy_gate.get('status', 'unknown')}** "
             f"({policy_gate.get('passed', 0)}/{policy_gate.get('total', 0)})",
             "",
-            "| Check | Result | Actual | Expected |",
-            "| --- | --- | ---: | ---: |",
+            "| Check | Result | Actual | Expected | Reason |",
+            "| --- | --- | ---: | ---: | --- |",
         ]
         for check in policy_gate.get("checks") or []:
             result_label = "PASS" if check.get("passed") else "FAIL"
+            message = str(check.get("message") or "").replace("|", "\\|")
             lines.append(
-                f"| {check.get('name')} | {result_label} | {check.get('actual')} | {check.get('expected')} |"
+                f"| {check.get('name')} | {result_label} | {check.get('actual')} | "
+                f"{check.get('expected')} | {message} |"
             )
 
     dimension_stats = (summary.get("checks") or {}).get("by_dimension") or {}
@@ -239,34 +367,61 @@ def render_markdown(document: Mapping[str, Any]) -> str:
         failed_checks = [c for c in record.get("checks", []) if not c.get("passed")]
         for check in failed_checks:
             modules.update(check.get("suspected_modules") or [])
+        trial_failures = record.get("trial_failures") or []
         if not record.get("hard_pass"):
-            details = "; ".join(
-                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
-                for c in failed_checks
-            )
+            if trial_failures:
+                details = "; ".join(_format_trial_failure(item) for item in trial_failures)
+            else:
+                details = "; ".join(
+                    f"{c.get('layer')}/{c.get('name')}: "
+                    f"{sanitize_text(c.get('message') or c.get('actual'))}"
+                    for c in failed_checks
+                )
             failure_lines.append(
                 f"- `{case_id}` ({scenario}): {details or record.get('error') or 'failed'}"
             )
-        soft_failed = [
-            c
-            for c in failed_checks
-            if c.get("level") in {"soft", "candidate"}
-        ]
-        if soft_failed:
-            details = "; ".join(
-                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
-                for c in soft_failed
-            )
-            review_lines.append(f"- `{case_id}` ({scenario}): {details}")
+        soft_items = _soft_review_items(record)
+        if soft_items:
+            parts = []
+            for item in soft_items:
+                trials = [trial for trial in item.get("trials") or [] if trial is not None]
+                trial_label = (
+                    "第 " + "、".join(map(str, sorted(trials))) + " 次试验，"
+                    if trials
+                    else ""
+                )
+                parts.append(
+                    f"{trial_label}{item.get('stage')}/{item.get('check')}: "
+                    f"{item.get('message')}"
+                )
+            review_lines.append(f"- `{case_id}` ({scenario}): " + "; ".join(parts))
 
     lines += ["", "## Failed cases", ""]
     lines.extend(failure_lines or ["- None"])
+    trial_rows = []
+    for record in results:
+        case_id = (record.get("case") or {}).get("case_id", "?")
+        for item in record.get("trial_failures") or []:
+            safe_message = str(item.get("message", "")).replace("|", "\\|")
+            trial_rows.append(
+                f"| `{case_id}` | 第 {item.get('trial', '?')} 次 | {item.get('stage', '')} | "
+                f"{item.get('check', '')} | {safe_message} |"
+            )
+    if trial_rows:
+        lines += [
+            "",
+            "## Trial failures",
+            "",
+            "| Case | Trial | Stage | Check | Reason |",
+            "| --- | ---: | --- | --- | --- |",
+            *trial_rows,
+        ]
     lines += ["", "## Soft / review candidates", ""]
     lines.extend(review_lines or ["- None"])
     lines += ["", "## Suspected modules", ""]
     lines.extend([f"- `{name}`: {count}" for name, count in modules.most_common()] or ["- None"])
     lines.append("")
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
 
 
 def _format_compare_tools(tools: Any) -> str:
@@ -277,9 +432,10 @@ def _format_compare_tools(tools: Any) -> str:
         if not isinstance(call, Mapping):
             continue
         name = str(call.get("name") or "tool")
-        tool_input = str(call.get("input") or "")
         suffix = "" if call.get("ok", True) else "（失败）"
-        parts.append(f"{name}({tool_input}){suffix}" if tool_input else f"{name}{suffix}")
+        # Tool arguments can contain user data or secrets; reports show tool
+        # names and status only (the raw values remain in results.json).
+        parts.append(f"{name}{suffix}")
     return " → ".join(parts) or "无工具调用"
 
 
@@ -305,6 +461,15 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
     ]
     for warning in dataset.get("warnings") or []:
         lines.append(f"- ⚠ {warning}")
+    integrity = comparison.get("integrity") or {}
+    if integrity:
+        lines += ["", "## 完整性校验", ""]
+        integrity_warnings = integrity.get("warnings") or []
+        if integrity_warnings:
+            for warning in integrity_warnings:
+                lines.append(f"- ⚠ {warning}")
+        else:
+            lines.append("- 明细与摘要一致")
     statistics = comparison.get("statistics") or {}
     if statistics:
         ci = statistics.get("ci95") or [0.0, 0.0]
@@ -362,7 +527,20 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
         "| --- | ---: |",
     ]
     for metric, delta in (comparison.get("metric_deltas") or {}).items():
-        lines.append(f"| {metric} | {delta:+.4f} |")
+        if delta is None:
+            lines.append(f"| {metric} | n/a |")
+        else:
+            lines.append(f"| {metric} | {delta:+.4f} |")
+    availability = comparison.get("metric_availability") or {}
+    unavailable = [
+        (metric, info.get("reason") or "unavailable")
+        for metric, info in availability.items()
+        if isinstance(info, Mapping) and not info.get("comparable", True)
+    ]
+    if unavailable:
+        lines += ["", "### 不可比指标", ""]
+        for metric, reason in unavailable:
+            lines.append(f"- `{metric}`: {reason}")
     lines += ["", "## Dimension pass-rate deltas", ""]
     dims = comparison.get("dimension_deltas") or {}
     if dims:
@@ -411,6 +589,9 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                 "",
                 f"- 结果：{before_state} → {after_state}",
             ]
+            divergence = diff.get("first_divergence")
+            if isinstance(divergence, Mapping) and divergence:
+                lines.append(f"- 首个可见差异：{_format_first_divergence(divergence)}")
             if diff.get("fixed_checks"):
                 lines.append("- 修复检查：" + ", ".join(map(str, diff["fixed_checks"])))
             if diff.get("new_failed_checks"):
@@ -436,4 +617,35 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                 lines.append("- 工具调用：未变化")
             lines.append("")
     lines.append("")
-    return "\n".join(lines)
+    return redact_text("\n".join(lines))
+
+
+def _format_trial_failure(item: Mapping[str, Any]) -> str:
+    trial = item.get("trial", "?")
+    stage = item.get("stage", "")
+    check = str(item.get("check") or "")
+    message = str(item.get("message") or "").strip()
+    if stage == "state" and check.startswith("final_state:"):
+        key = check.split(":", 1)[1]
+        detail = f"{check}: {message}" if message else check
+        return f"第 {trial} 次试验，最终状态 {key} 不符合预期（{detail}）"
+    prefix = f"第 {trial} 次试验，{stage}/{check}" if stage else f"第 {trial} 次试验，{check}"
+    return f"{prefix}: {message}" if message else prefix
+
+
+def _format_first_divergence(divergence: Mapping[str, Any]) -> str:
+    category = str(divergence.get("category") or "unknown")
+    step = divergence.get("step")
+    prefix = f"第 {step} 步 · " if isinstance(step, int) else ""
+    baseline = str(divergence.get("baseline") or "")
+    candidate = str(divergence.get("candidate") or "")
+    line = f"{prefix}{category} · {baseline} → {candidate}"
+    if divergence.get("changed_paths") and category not in {"tool_args", "final_state"}:
+        line += " · 路径: " + ", ".join(map(str, divergence["changed_paths"]))
+    trial = divergence.get("trial")
+    if divergence.get("evidence_scope") == "first_trial_only":
+        line += f"（证据来自第 {trial if trial is not None else 1} 次试验轨迹；仅保存首轮轨迹）"
+    reason = str(divergence.get("reason") or "").strip()
+    if reason and category == "insufficient_evidence":
+        line += f"（{reason}）"
+    return line

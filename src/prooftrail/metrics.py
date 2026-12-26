@@ -14,7 +14,38 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from .models import extract_token_counts, tokens_recorded
+from .redact import sanitize_text, sanitize_value
+from .trace_diff import first_divergence, tool_signature
+from .validation import collect_document_issues
+
 DEFAULT_PRICING = {"input_per_1m": 0.0, "output_per_1m": 0.0, "currency": "USD"}
+
+
+def normalize_pricing(pricing: Mapping[str, Any] | None) -> tuple[dict[str, Any], dict[str, bool]]:
+    """Validate pricing early and report which unit-price directions were configured."""
+    price: dict[str, Any] = dict(DEFAULT_PRICING)
+    flags = {"input_per_1m": False, "output_per_1m": False}
+    if pricing is not None and not isinstance(pricing, Mapping):
+        raise ValueError("pricing must be a JSON object")
+    if pricing:
+        for key in ("input_per_1m", "output_per_1m"):
+            if key in pricing:
+                price[key] = _pricing_number(pricing[key], f"pricing.{key}")
+                flags[key] = True
+        if "currency" in pricing:
+            currency = pricing["currency"]
+            if not isinstance(currency, str) or not currency.strip():
+                raise ValueError("pricing.currency must be a non-empty string")
+            price["currency"] = currency
+        for key, value in pricing.items():
+            if key not in price:
+                price[key] = value
+    return price, flags
+
+
+def validate_pricing(pricing: Mapping[str, Any] | None) -> None:
+    normalize_pricing(pricing)
 
 
 def wilson_interval(successes: int, total: int, z: float = 1.959963984540054) -> list[float]:
@@ -111,13 +142,14 @@ def mcnemar_exact_p(regressions: int, improvements: int) -> float:
     return round(min(1.0, 2 * tail), 6)
 
 
-def latency_stats(values: Sequence[float]) -> dict[str, float]:
+def latency_stats(values: Sequence[float]) -> dict[str, Any]:
     if not values:
-        return {"mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0}
+        return {"mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0, "samples": 0}
     return {
         "mean_ms": round(sum(values) / len(values), 2),
         "p50_ms": percentile(values, 0.50),
         "p95_ms": percentile(values, 0.95),
+        "samples": len(values),
     }
 
 
@@ -153,31 +185,63 @@ def _event_succeeded(event: Mapping[str, Any]) -> bool:
 
 
 def _event_tokens(event: Mapping[str, Any]) -> tuple[int, int]:
-    tokens = event.get("tokens") or {}
-    prompt = int(tokens.get("prompt_tokens", tokens.get("input_tokens", 0)) or 0)
-    completion = int(tokens.get("completion_tokens", tokens.get("output_tokens", 0)) or 0)
+    prompt, completion, _ = extract_token_counts(event.get("tokens"))
     return prompt, completion
 
 
+def _row_latency_known(row: Mapping[str, Any]) -> bool:
+    if "latency_known" in row:
+        return row.get("latency_known") is True
+    if "events_count" in row:
+        count = row.get("events_count")
+        return type(count) is int and count > 0
+    # Legacy trial_metrics rows recorded event_latency_ms directly.
+    return "event_latency_ms" in row
+
+
 def _record_trials(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Per-trial metrics, falling back to the primary trace for legacy records."""
+    """Per-trial metrics, falling back to the primary trace for legacy records.
+
+    A record without a trace (for example an execution error) and without
+    ``trial_metrics`` produced no observed trial; returning a synthetic zero row
+    would turn missing measurements into measured zeros.
+    """
     trials = record.get("trial_metrics")
     if isinstance(trials, list) and trials:
         return [trial for trial in trials if isinstance(trial, Mapping)]
-    trace = record.get("trace") or {}
+    trace = record.get("trace")
+    if not isinstance(trace, Mapping) or not trace:
+        return []
     events = trace.get("events", [])
+    if not isinstance(events, list):
+        events = []
     prompt_tokens = 0
     completion_tokens = 0
     for event in events:
-        prompt, completion = _event_tokens(event)
-        prompt_tokens += prompt
-        completion_tokens += completion
+        if isinstance(event, Mapping):
+            prompt, completion = _event_tokens(event)
+            prompt_tokens += prompt
+            completion_tokens += completion
+    calls = _iter_tool_calls(trace)
+    events_count = len(events)
+    durations_known = events_count > 0 and all(
+        isinstance(event, Mapping) and event.get("duration_known", True) is not False
+        for event in events
+    )
     return [
         {
             "tokens_input": prompt_tokens,
             "tokens_output": completion_tokens,
-            "event_latency_ms": sum(float(e.get("duration_ms", 0.0)) for e in events),
-            "wall_ms": float(record.get("wall_ms", 0.0)),
+            "tokens_known": tokens_recorded(events),
+            "events_count": events_count,
+            "latency_known": durations_known,
+            "tool_calls": len(calls),
+            "failed_tool_calls": sum(1 for call in calls if not _event_succeeded(call)),
+            "tool_calls_known": True,
+            "event_latency_ms": sum(
+                float(e.get("duration_ms", 0.0) or 0.0) for e in events if isinstance(e, Mapping)
+            ),
+            "wall_ms": float(record.get("wall_ms", 0.0) or 0.0),
         }
     ]
 
@@ -244,10 +308,15 @@ def _record_tools(record: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         status = str(event.get("status") or "ok")
         ok = not event.get("error") and status.lower() not in {"error", "failed", "failure"}
+        raw_input = fields.get("tool_args")
+        if raw_input is None:
+            raw_input = fields.get("tool_input")
+        if raw_input is None:
+            raw_input = fields.get("input", "")
         calls.append(
             {
                 "name": str(fields.get("tool_name") or event.get("action") or "tool"),
-                "input": _value_text(fields.get("tool_input", fields.get("input", ""))),
+                "input": _value_text(raw_input),
                 "output": _value_text(fields.get("output", "")),
                 "ok": ok,
                 "status": status,
@@ -262,9 +331,7 @@ def summarize_records(
     pricing: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute the full metric summary for a run's case result records."""
-    price: dict[str, Any] = dict(DEFAULT_PRICING)
-    if pricing:
-        price.update(pricing)
+    price, price_flags = normalize_pricing(pricing)
 
     total = len(records)
     hard_passes = sum(1 for record in records if record.get("hard_pass"))
@@ -315,19 +382,54 @@ def summarize_records(
     f1_recall_sum = 0.0
     f1_sum = 0.0
     aggregate_events = 0
+    latency_covered_cases = 0
+    token_covered_cases = 0
+    tool_covered_cases = 0
+    total_trials = 0
 
     for record in records:
-        trace = record.get("trace") or {}
+        trace = record.get("trace")
+        if not isinstance(trace, Mapping):
+            trace = {}
         events = trace.get("events", [])
+        if not isinstance(events, list):
+            events = []
         aggregate_events += len(events)
-        for trial in _record_trials(record):
-            event_latencies.append(float(trial.get("event_latency_ms", 0.0) or 0.0))
+        trials = _record_trials(record)
+        total_trials += len(trials)
+        if trials and all(_row_latency_known(trial) for trial in trials):
+            latency_covered_cases += 1
+        if trials and all(trial.get("tokens_known") is True for trial in trials):
+            token_covered_cases += 1
+        for trial in trials:
+            if _row_latency_known(trial):
+                event_latencies.append(float(trial.get("event_latency_ms", 0.0) or 0.0))
             wall_latencies.append(float(trial.get("wall_ms", 0.0) or 0.0))
             input_tokens += int(trial.get("tokens_input", 0) or 0)
             output_tokens += int(trial.get("tokens_output", 0) or 0)
         calls = _iter_tool_calls(trace)
-        total_tool_calls += len(calls)
-        failed_tool_calls += sum(1 for call in calls if not _event_succeeded(call))
+        if trials and all(
+            "tool_calls" in trial and "failed_tool_calls" in trial for trial in trials
+        ):
+            record_tool_calls = sum(int(trial.get("tool_calls", 0) or 0) for trial in trials)
+            record_failed_calls = sum(
+                int(trial.get("failed_tool_calls", 0) or 0) for trial in trials
+            )
+            record_tool_complete = all(trial.get("tool_calls_known") is True for trial in trials)
+        elif trials:
+            # Legacy trial_metrics without per-trial tool evidence: only a
+            # single-trial trace is complete; multi-trial reports are partial.
+            record_tool_calls = len(calls)
+            record_failed_calls = sum(1 for call in calls if not _event_succeeded(call))
+            record_tool_complete = len(trials) <= 1 and bool(trace)
+        else:
+            record_tool_calls = len(calls)
+            record_failed_calls = sum(1 for call in calls if not _event_succeeded(call))
+            record_tool_complete = False
+        total_tool_calls += record_tool_calls
+        failed_tool_calls += record_failed_calls
+        if record_tool_complete:
+            tool_covered_cases += 1
         behavior = (record.get("metadata") or {}).get("tool_behavior") or {}
         expected_calls = behavior.get("expected_tool_calls")
         if isinstance(expected_calls, list):
@@ -364,6 +466,25 @@ def summarize_records(
     input_price = float(price.get("input_per_1m", 0.0))
     output_price = float(price.get("output_per_1m", 0.0))
     cost_total = (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+    usage_known = total > 0 and total_trials > 0 and token_covered_cases == total
+    used_price_directions: list[str] = []
+    if input_tokens > 0:
+        used_price_directions.append("input")
+    if output_tokens > 0:
+        used_price_directions.append("output")
+    missing_price_directions = [
+        f"{direction}_per_1m"
+        for direction in used_price_directions
+        if not price_flags[f"{direction}_per_1m"]
+    ]
+    any_price_configured = price_flags["input_per_1m"] or price_flags["output_per_1m"]
+    pricing_configured = any_price_configured and not missing_price_directions
+    if not any_price_configured:
+        pricing_source = "unconfigured"
+    elif missing_price_directions:
+        pricing_source = "partial"
+    else:
+        pricing_source = "configured"
 
     # Trial reliability and semantic advisory scores.
     multi_trial = [outcomes for outcomes in trial_outcomes if len(outcomes) > 1]
@@ -421,24 +542,47 @@ def summarize_records(
             "by_check": {key: _aggregate(values) for key, values in sorted(by_check.items())},
         },
         "latency": {
-            "agent": latency_stats(event_latencies),
-            "wall": latency_stats(wall_latencies),
+            "agent": {
+                **latency_stats(event_latencies),
+                "covered_cases": latency_covered_cases,
+                "total_cases": total,
+            },
+            "wall": {
+                **latency_stats(wall_latencies),
+                "covered_cases": latency_covered_cases,
+                "total_cases": total,
+            },
         },
         "tokens": {
             "input": input_tokens,
             "output": output_tokens,
             "total": tokens_total,
             "avg_total": round(tokens_total / total, 2) if total else 0.0,
+            "usage_known": usage_known,
+            "covered_cases": token_covered_cases,
+            "total_cases": total,
         },
         "cost": {
             "total": round(cost_total, 6),
             "avg": round(cost_total / total, 6) if total else 0.0,
             "currency": str(price.get("currency", "USD")),
+            "estimated": True,
+            "pricing_configured": pricing_configured,
+            "pricing_source": pricing_source,
+            "input_price_configured": price_flags["input_per_1m"],
+            "output_price_configured": price_flags["output_per_1m"],
+            "missing_price_directions": missing_price_directions,
+            "usage_known": usage_known,
+            "usage_cases": token_covered_cases,
         },
         "tools": {
             "total_calls": total_tool_calls,
+            "failed_calls": failed_tool_calls,
             "avg_calls_per_case": round(total_tool_calls / total, 3) if total else 0.0,
             "error_rate": round(failed_tool_calls / total_tool_calls, 4) if total_tool_calls else 0.0,
+            "evidence_complete": total > 0 and tool_covered_cases == total,
+            "covered_cases": tool_covered_cases,
+            "total_cases": total,
             "sequence_match": {
                 "total": sequence_expected,
                 "matched": sequence_matched,
@@ -453,7 +597,7 @@ def summarize_records(
         },
         "reliability": {
             "max_trials": max_trials,
-            "trials_total": sum(len(_record_trials(record)) for record in records),
+            "trials_total": total_trials,
             "trial_agreement_rate": agreement,
             "output_consistency": (
                 _aggregate(consistency_entries) if consistency_entries else None
@@ -465,6 +609,280 @@ def summarize_records(
             scenario: _scenario_summary(items) for scenario, items in sorted(scenarios.items())
         },
     }
+
+
+def _pricing_number(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{path} must be a non-negative number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{path} must be a non-negative finite number")
+    return number
+
+
+def latency_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    latency = summary.get("latency")
+    if not isinstance(latency, Mapping):
+        return None, "missing_evidence", "missing evidence: summary.latency is unavailable"
+    agent = latency.get("agent")
+    if not isinstance(agent, Mapping):
+        return None, "missing_evidence", "missing evidence: summary.latency.agent is unavailable"
+    if "p95_ms" not in agent or agent["p95_ms"] is None:
+        return (
+            None,
+            "missing_evidence",
+            "missing evidence: summary.latency.agent.p95_ms is unavailable",
+        )
+    p95 = metric_non_negative_number(agent["p95_ms"], "summary.latency.agent.p95_ms")
+    if "samples" in agent and agent["samples"] is not None:
+        samples = metric_int(agent["samples"], "summary.latency.agent.samples")
+        if samples <= 0:
+            return None, "missing_evidence", "missing evidence: latency has 0 observed samples"
+        covered = agent.get("covered_cases")
+        total_cases = agent.get("total_cases")
+        if covered is not None:
+            covered = metric_int(covered, "summary.latency.agent.covered_cases")
+        if total_cases is not None:
+            total_cases = metric_int(total_cases, "summary.latency.agent.total_cases")
+        if total_cases is not None:
+            if total_cases <= 0:
+                return None, "missing_evidence", "missing evidence: run has no cases"
+            if covered is not None and covered != total_cases:
+                return (
+                    None,
+                    "incomplete_samples",
+                    f"latency evidence is incomplete: covered_cases={covered}/{total_cases}",
+                )
+        return p95, "ok", ""
+    # Older reports have no per-case coverage, but events_total can still prove
+    # that latency events were observed (including a measured zero).
+    if "events_total" in summary and summary["events_total"] is not None:
+        events_total = metric_int(summary["events_total"], "summary.events_total")
+        if events_total <= 0:
+            return (
+                None,
+                "missing_evidence",
+                "missing evidence: latency has 0 observed events (events_total=0)",
+            )
+        return p95, "ok", ""
+    return (
+        None,
+        "missing_evidence",
+        "missing evidence: latency sample coverage is not recorded in this report",
+    )
+
+
+def cost_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    cost = summary.get("cost")
+    if not isinstance(cost, Mapping):
+        return None, "missing_evidence", "missing evidence: summary.cost is unavailable"
+    if "avg" not in cost or cost["avg"] is None:
+        return None, "missing_evidence", "missing evidence: summary.cost.avg is unavailable"
+    avg_cost = metric_non_negative_number(cost["avg"], "summary.cost.avg")
+
+    tokens = summary.get("tokens")
+    tokens_map = tokens if isinstance(tokens, Mapping) else {}
+    input_price_flag = cost.get("input_price_configured")
+    output_price_flag = cost.get("output_price_configured")
+    if input_price_flag is not None or output_price_flag is not None:
+        input_configured = bool(input_price_flag) if isinstance(input_price_flag, bool) else False
+        output_configured = bool(output_price_flag) if isinstance(output_price_flag, bool) else False
+        if input_price_flag is not None and not isinstance(input_price_flag, bool):
+            raise ValueError("summary.cost.input_price_configured must be a boolean")
+        if output_price_flag is not None and not isinstance(output_price_flag, bool):
+            raise ValueError("summary.cost.output_price_configured must be a boolean")
+        input_tokens = tokens_map.get("input", 0)
+        output_tokens = tokens_map.get("output", 0)
+        if input_tokens is None:
+            input_tokens = 0
+        if output_tokens is None:
+            output_tokens = 0
+        input_tokens = metric_int(input_tokens, "summary.tokens.input")
+        output_tokens = metric_int(output_tokens, "summary.tokens.output")
+        missing: list[str] = []
+        if input_tokens > 0 and not input_configured:
+            missing.append("input_per_1m")
+        if output_tokens > 0 and not output_configured:
+            missing.append("output_per_1m")
+        if not (input_configured or output_configured):
+            return (
+                None,
+                "missing_pricing",
+                "cost is not a configured estimate: pricing_source=unconfigured "
+                "(missing input_per_1m, output_per_1m)",
+            )
+        if missing:
+            return (
+                None,
+                "missing_pricing",
+                "missing unit price for used direction(s): " + ", ".join(missing),
+            )
+    else:
+        if "pricing_configured" in cost and cost["pricing_configured"] is not None:
+            if not isinstance(cost["pricing_configured"], bool):
+                raise ValueError("summary.cost.pricing_configured must be a boolean")
+        if "pricing_source" in cost and cost["pricing_source"] is not None:
+            if not isinstance(cost["pricing_source"], str):
+                raise ValueError("summary.cost.pricing_source must be a string")
+        return (
+            None,
+            "missing_pricing",
+            "missing pricing evidence: legacy report lacks per-direction unit price "
+            "evidence; re-summarize with configured pricing (for example "
+            "`prooftrail report --run-id <id> --pricing <file>`) or rerun the evaluation",
+        )
+
+    usage_known: bool | None = None
+    if "usage_known" in cost and cost["usage_known"] is not None:
+        flag = cost["usage_known"]
+        if not isinstance(flag, bool):
+            raise ValueError("summary.cost.usage_known must be a boolean")
+        usage_known = flag
+    elif "usage_known" in tokens_map and tokens_map["usage_known"] is not None:
+        flag = tokens_map["usage_known"]
+        if not isinstance(flag, bool):
+            raise ValueError("summary.tokens.usage_known must be a boolean")
+        usage_known = flag
+    if usage_known is None:
+        return (
+            None,
+            "missing_evidence",
+            "missing usage evidence: report does not record token usage coverage",
+        )
+    cost_covered = cost.get("usage_cases")
+    tokens_covered = tokens_map.get("covered_cases")
+    total_cases = tokens_map.get("total_cases")
+    if cost_covered is not None:
+        cost_covered = metric_int(cost_covered, "summary.cost.usage_cases")
+    if tokens_covered is not None:
+        tokens_covered = metric_int(tokens_covered, "summary.tokens.covered_cases")
+    if total_cases is not None:
+        total_cases = metric_int(total_cases, "summary.tokens.total_cases")
+    covered = cost_covered if cost_covered is not None else tokens_covered
+    if not usage_known:
+        detail = (
+            f" (covered_cases={covered}/{total_cases})"
+            if covered is not None and total_cases is not None
+            else ""
+        )
+        return (
+            None,
+            "incomplete_samples",
+            "token usage evidence is incomplete" + detail,
+        )
+    if total_cases is not None and total_cases > 0:
+        for value in (cost_covered, tokens_covered):
+            if value is not None and value != total_cases:
+                return (
+                    None,
+                    "incomplete_samples",
+                    f"token usage evidence is incomplete: covered_cases={value}/{total_cases}",
+                )
+    return avg_cost, "ok", "cost estimated from configured pricing"
+
+
+def tool_error_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    tools = summary.get("tools")
+    if not isinstance(tools, Mapping):
+        return None, "missing_evidence", "missing evidence: summary.tools is unavailable"
+    if "total_calls" not in tools or tools["total_calls"] is None:
+        return (
+            None,
+            "missing_evidence",
+            "missing evidence: summary.tools.total_calls is unavailable",
+        )
+    total_calls = metric_int(tools["total_calls"], "summary.tools.total_calls")
+    if total_calls == 0:
+        return (
+            None,
+            "no_samples",
+            "no tool calls recorded (total_calls=0); tool error rate has no samples",
+        )
+    if "evidence_complete" in tools and tools["evidence_complete"] is not None:
+        complete = tools["evidence_complete"]
+        if not isinstance(complete, bool):
+            raise ValueError("summary.tools.evidence_complete must be a boolean")
+        if not complete:
+            covered = tools.get("covered_cases")
+            total_cases = tools.get("total_cases")
+            detail = ""
+            if covered is not None and total_cases is not None:
+                covered = metric_int(covered, "summary.tools.covered_cases")
+                total_cases = metric_int(total_cases, "summary.tools.total_cases")
+                detail = f": covered_cases={covered}/{total_cases}"
+            return (
+                None,
+                "incomplete_samples",
+                "tool call evidence is incomplete" + detail,
+            )
+    if "error_rate" not in tools or tools["error_rate"] is None:
+        return (
+            None,
+            "missing_evidence",
+            "missing evidence: summary.tools.error_rate is unavailable",
+        )
+    error_rate = metric_ratio(tools["error_rate"], "summary.tools.error_rate")
+    return error_rate, "ok", ""
+
+
+
+
+def tokens_evidence(summary: Mapping[str, Any]) -> tuple[float | None, str, str]:
+    tokens = summary.get("tokens")
+    if not isinstance(tokens, Mapping):
+        return None, "missing_evidence", "missing evidence: summary.tokens is unavailable"
+    if "avg_total" not in tokens or tokens["avg_total"] is None:
+        return None, "missing_evidence", "missing evidence: summary.tokens.avg_total is unavailable"
+    avg_tokens = metric_non_negative_number(tokens["avg_total"], "summary.tokens.avg_total")
+    usage_known: bool | None = None
+    if "usage_known" in tokens and tokens["usage_known"] is not None:
+        flag = tokens["usage_known"]
+        if not isinstance(flag, bool):
+            raise ValueError("summary.tokens.usage_known must be a boolean")
+        usage_known = flag
+    covered = tokens.get("covered_cases")
+    total_cases = tokens.get("total_cases")
+    if covered is not None:
+        covered = metric_int(covered, "summary.tokens.covered_cases")
+    if total_cases is not None:
+        total_cases = metric_int(total_cases, "summary.tokens.total_cases")
+    if usage_known is False:
+        detail = (
+            f" (covered_cases={covered}/{total_cases})"
+            if covered is not None and total_cases is not None
+            else ""
+        )
+        return None, "incomplete_samples", "token usage evidence is incomplete" + detail
+    if total_cases is not None and total_cases > 0:
+        if covered is not None and covered != total_cases:
+            return (
+                None,
+                "incomplete_samples",
+                f"token usage evidence is incomplete: covered_cases={covered}/{total_cases}",
+            )
+    return avg_tokens, "ok", ""
+
+
+def metric_int(value: Any, path: str) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{path} must be a non-negative integer")
+    return value
+
+
+def metric_non_negative_number(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{path} must be a non-negative number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{path} must be a non-negative finite number")
+    return number
+
+
+def metric_ratio(value: Any, path: str) -> float:
+    number = metric_non_negative_number(value, path)
+    if number > 1:
+        raise ValueError(f"{path} must be between 0 and 1")
+    return number
 
 
 def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -488,6 +906,28 @@ def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _index_results(
+    records: Sequence[Any],
+) -> tuple[dict[str, Mapping[str, Any]], list[str]]:
+    """Index records by case_id, keeping the first duplicate and reporting the rest."""
+    indexed: dict[str, Mapping[str, Any]] = {}
+    duplicates: list[str] = []
+    for record in records:
+        if not isinstance(record, Mapping):
+            continue
+        case = record.get("case")
+        if not isinstance(case, Mapping):
+            continue
+        case_id = case.get("case_id")
+        if not isinstance(case_id, str) or not case_id:
+            continue
+        if case_id in indexed:
+            duplicates.append(case_id)
+            continue
+        indexed[case_id] = record
+    return indexed, duplicates
+
+
 def compare_documents(
     baseline: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -509,8 +949,21 @@ def compare_documents(
         dataset_match = None
         dataset_warnings = ["缺少 dataset_digest，无法确认基线与候选使用同一数据集"]
 
-    base_cases = {r["case"]["case_id"]: r for r in base_results}
-    cand_cases = {r["case"]["case_id"]: r for r in cand_results}
+    base_cases, base_duplicates = _index_results(base_results)
+    cand_cases, cand_duplicates = _index_results(cand_results)
+    base_issues, _ = collect_document_issues(baseline, "baseline")
+    cand_issues, _ = collect_document_issues(candidate, "candidate")
+    integrity_warnings = [
+        f"{issue['side']}: {issue['message']}"
+        for issue in base_issues + cand_issues
+        if issue["code"] != "duplicate_case_id"
+    ]
+    for side, duplicates in (("baseline", base_duplicates), ("candidate", cand_duplicates)):
+        if duplicates:
+            integrity_warnings.append(
+                f"{side}: duplicate case_id(s) ignored after first occurrence: "
+                + ", ".join(sorted(set(duplicates)))
+            )
 
     regressions: list[str] = []
     improvements: list[str] = []
@@ -534,22 +987,53 @@ def compare_documents(
 
     task_rate_before = float(base_summary.get("task_success_rate", 0.0))
     task_rate_after = float(cand_summary.get("task_success_rate", 0.0))
+    base_latency, base_latency_reason, base_latency_msg = latency_evidence(base_summary)
+    cand_latency, cand_latency_reason, cand_latency_msg = latency_evidence(cand_summary)
+    base_cost, base_cost_reason, base_cost_msg = cost_evidence(base_summary)
+    cand_cost, cand_cost_reason, cand_cost_msg = cost_evidence(cand_summary)
+    base_tokens, base_tokens_reason, base_tokens_msg = tokens_evidence(base_summary)
+    cand_tokens, cand_tokens_reason, cand_tokens_msg = tokens_evidence(cand_summary)
+
+    def _availability(
+        base_value: float | None,
+        base_msg: str,
+        cand_value: float | None,
+        cand_msg: str,
+    ) -> dict[str, Any]:
+        parts = []
+        if base_value is None:
+            parts.append(f"baseline: {base_msg}")
+        if cand_value is None:
+            parts.append(f"candidate: {cand_msg}")
+        return {"comparable": not parts, "reason": "; ".join(parts)}
+
+    metric_availability = {
+        "task_success_rate": {"comparable": True, "reason": ""},
+        "p95_latency_ms": _availability(
+            base_latency, base_latency_msg, cand_latency, cand_latency_msg
+        ),
+        "avg_tokens": _availability(
+            base_tokens, base_tokens_msg, cand_tokens, cand_tokens_msg
+        ),
+        "avg_cost": _availability(base_cost, base_cost_msg, cand_cost, cand_cost_msg),
+        "soft_warning_total": {"comparable": True, "reason": ""},
+    }
     metric_deltas = {
         "task_success_rate": round(task_rate_after - task_rate_before, 4),
-        "p95_latency_ms": round(
-            float((cand_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0))
-            - float((base_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
-            2,
+        "p95_latency_ms": (
+            round(cand_latency - base_latency, 2)
+            if base_latency is not None and cand_latency is not None
+            else None
         ),
-        "avg_tokens": round(
-            float((cand_summary.get("tokens") or {}).get("avg_total", 0.0))
-            - float((base_summary.get("tokens") or {}).get("avg_total", 0.0)),
-            2,
+        "avg_tokens": (
+            round(cand_tokens - base_tokens, 2)
+            if base_tokens is not None and cand_tokens is not None
+            else None
         ),
-        "avg_cost": round(
-            float((cand_summary.get("cost") or {}).get("avg", 0.0))
-            - float((base_summary.get("cost") or {}).get("avg", 0.0)),
-            6,
+        "avg_cost": (
+            round(cand_cost - base_cost, 6)
+            if base_cost is not None and cand_cost is not None
+            else None
         ),
         "soft_warning_total": int(cand_summary.get("soft_warning_total", 0))
         - int(base_summary.get("soft_warning_total", 0)),
@@ -634,7 +1118,7 @@ def compare_documents(
         }
         (improved_reasons if delta > 0 else regressed_reasons).append(entry)
 
-    metric_specs: list[tuple[str, str, bool, float, float, str]] = [
+    metric_specs: list[tuple[str, str, bool, float | None, float | None, str]] = [
         (
             "task_success_rate",
             "任务成功率",
@@ -643,30 +1127,9 @@ def compare_documents(
             task_rate_after,
             "pct",
         ),
-        (
-            "p95_latency_ms",
-            "P95 延迟",
-            False,
-            float((base_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
-            float((cand_summary.get("latency") or {}).get("agent", {}).get("p95_ms", 0.0)),
-            "ms",
-        ),
-        (
-            "avg_tokens",
-            "平均 Token",
-            False,
-            float((base_summary.get("tokens") or {}).get("avg_total", 0.0)),
-            float((cand_summary.get("tokens") or {}).get("avg_total", 0.0)),
-            "num",
-        ),
-        (
-            "avg_cost",
-            "平均成本",
-            False,
-            float((base_summary.get("cost") or {}).get("avg", 0.0)),
-            float((cand_summary.get("cost") or {}).get("avg", 0.0)),
-            "cost",
-        ),
+        ("p95_latency_ms", "P95 延迟", False, base_latency, cand_latency, "ms"),
+        ("avg_tokens", "平均 Token", False, base_tokens, cand_tokens, "num"),
+        ("avg_cost", "平均成本", False, base_cost, cand_cost, "cost"),
         (
             "soft_warning_total",
             "软告警数",
@@ -691,10 +1154,12 @@ def compare_documents(
     perf_worse = False
     perf_better = False
     for key, label, higher_better, base_value, cand_value, kind in metric_specs:
-        delta = metric_deltas[key]
-        if delta == 0:
+        metric_delta = metric_deltas[key]
+        if metric_delta is None or metric_delta == 0:
             continue
-        better = (delta > 0) == higher_better
+        if base_value is None or cand_value is None:
+            continue
+        better = (metric_delta > 0) == higher_better
         if key != "task_success_rate":
             perf_worse = perf_worse or not better
             perf_better = perf_better or better
@@ -704,13 +1169,14 @@ def compare_documents(
             "label": label,
             "before": base_value,
             "after": cand_value,
-            "delta": delta,
+            "delta": metric_delta,
             "detail": f"{label} {_fmt(base_value, kind)} → {_fmt(cand_value, kind)}",
         }
         (improved_reasons if better else regressed_reasons).append(entry)
 
-    quality_worse = bool(regressions) or metric_deltas["task_success_rate"] < 0
-    quality_better = bool(improvements) or metric_deltas["task_success_rate"] > 0
+    task_rate_delta = round(task_rate_after - task_rate_before, 4)
+    quality_worse = bool(regressions) or task_rate_delta < 0
+    quality_better = bool(improvements) or task_rate_delta > 0
     if quality_worse:
         verdict = "regressed"
     elif quality_better and perf_worse:
@@ -727,24 +1193,33 @@ def compare_documents(
     common_cases = sorted(set(base_cases) & set(cand_cases))
     case_diffs: list[dict[str, Any]] = []
     for case_id in common_cases:
-        before = base_cases[case_id]
-        after = cand_cases[case_id]
-        before_pass = bool(before.get("hard_pass"))
-        after_pass = bool(after.get("hard_pass"))
-        before_output = _record_output(before)
-        after_output = _record_output(after)
-        before_tools = _record_tools(before)
-        after_tools = _record_tools(after)
-        output_changed = before_output != after_output
-        tools_changed = before_tools != after_tools
-        if before_pass == after_pass and not output_changed and not tools_changed:
+        before_record = base_cases[case_id]
+        after_record = cand_cases[case_id]
+        before_pass = bool(before_record.get("hard_pass"))
+        after_pass = bool(after_record.get("hard_pass"))
+        raw_before_output = _record_output(before_record)
+        raw_after_output = _record_output(after_record)
+        before_output = sanitize_text(raw_before_output)
+        after_output = sanitize_text(raw_after_output)
+        before_tools = sanitize_value(_record_tools(before_record))
+        after_tools = sanitize_value(_record_tools(after_record))
+        output_changed = raw_before_output != raw_after_output
+        tools_changed = tool_signature(before_record) != tool_signature(after_record)
+        state_changed = before_record.get("state") != after_record.get("state")
+        if (
+            before_pass == after_pass
+            and not output_changed
+            and not tools_changed
+            and not state_changed
+        ):
             continue
-        before_failed = _failed(before)
-        after_failed = _failed(after)
+        before_failed = _failed(before_record)
+        after_failed = _failed(after_record)
         output_diff: list[str] = []
         if output_changed:
-            output_diff = list(
-                difflib.unified_diff(
+            output_diff = [
+                sanitize_text(line)
+                for line in difflib.unified_diff(
                     before_output.splitlines(),
                     after_output.splitlines(),
                     fromfile="baseline",
@@ -752,7 +1227,9 @@ def compare_documents(
                     lineterm="",
                     n=1,
                 )
-            )
+            ]
+            if not output_diff:
+                output_diff = ["# output changed (sensitive values hidden)"]
         case_diffs.append(
             {
                 "case_id": case_id,
@@ -770,6 +1247,8 @@ def compare_documents(
                 "baseline_tools": before_tools,
                 "candidate_tools": after_tools,
                 "tools_changed": tools_changed,
+                "state_changed": state_changed,
+                "first_divergence": first_divergence(before_record, after_record),
                 "new_failed_checks": sorted(set(after_failed) - set(before_failed)),
                 "fixed_checks": sorted(set(before_failed) - set(after_failed)),
             }
@@ -839,6 +1318,7 @@ def compare_documents(
         "baseline_run_id": (baseline.get("run") or {}).get("run_id"),
         "candidate_run_id": (candidate.get("run") or {}).get("run_id"),
         "metric_deltas": metric_deltas,
+        "metric_availability": metric_availability,
         "dimension_deltas": dimension_deltas,
         "statistics": statistics,
         "reliability": reliability,
@@ -854,8 +1334,12 @@ def compare_documents(
             "match": dataset_match,
             "warnings": dataset_warnings,
         },
+        "integrity": {
+            "status": "warnings" if integrity_warnings else "ok",
+            "warnings": integrity_warnings,
+        },
         "reasons": {
-            "improved": improved_reasons,
-            "regressed": regressed_reasons,
+            "improved": sanitize_value(improved_reasons),
+            "regressed": sanitize_value(regressed_reasons),
         },
     }

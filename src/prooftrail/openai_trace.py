@@ -14,7 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .models import NormalizedTrace, TraceEvent
+from .models import NormalizedTrace, TraceEvent, parse_duration_ms, parse_token_count
 
 _SPAN_MODULE = {
     "agent": "OpenAIAgent",
@@ -57,7 +57,7 @@ def normalize_openai_spans(
         span_types.append(span_type)
         data = _span_data(item)
         attributes = _attributes(item)
-        duration_ms, start, end = _duration(item)
+        duration_ms, start, end, duration_known = _duration(item)
         if start is not None:
             starts.append(start)
         if end is not None:
@@ -73,10 +73,14 @@ def normalize_openai_spans(
             fields["tool_name"] = name
         tokens: dict[str, int] = {}
         if span_type in token_types and error is None:
-            prompt_tokens, completion_tokens = _usage(data, attributes, item)
-            input_tokens += prompt_tokens
-            output_tokens += completion_tokens
-            tokens = {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens}
+            prompt_tokens, completion_tokens, usage_known = _usage(data, attributes, item)
+            if usage_known:
+                input_tokens += prompt_tokens
+                output_tokens += completion_tokens
+                tokens = {
+                    "prompt_tokens": prompt_tokens,
+                    "completion_tokens": completion_tokens,
+                }
         events.append(
             TraceEvent(
                 module=_SPAN_MODULE.get(span_type, "OpenAITrace"),
@@ -86,6 +90,7 @@ def normalize_openai_spans(
                 error=error,
                 fields={**attributes, **fields},
                 tokens=tokens,
+                duration_known=duration_known,
             )
         )
         output = _span_output(data, attributes)
@@ -257,17 +262,18 @@ def _error_message(item: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _duration(item: Mapping[str, Any]) -> tuple[float, float | None, float | None]:
-    if item.get("duration_ms") is not None:
-        try:
-            return float(item["duration_ms"]), None, None
-        except (TypeError, ValueError):
-            pass
+def _duration(item: Mapping[str, Any]) -> tuple[float, float | None, float | None, bool]:
+    if item.get("duration_known") is False:
+        return 0.0, None, None, False
+    if "duration_ms" in item and item.get("duration_ms") is not None:
+        parsed = parse_duration_ms(item.get("duration_ms"))
+        if parsed is not None:
+            return parsed, None, None, True
     start = _timestamp(item.get("started_at", item.get("start_time")))
     end = _timestamp(item.get("ended_at", item.get("end_time")))
     if start is None or end is None or end < start:
-        return 0.0, start, end
-    return (end - start) * 1000, start, end
+        return 0.0, start, end, False
+    return (end - start) * 1000, start, end, True
 
 
 def _timestamp(value: Any) -> float | None:
@@ -285,27 +291,44 @@ def _timestamp(value: Any) -> float | None:
         return None
 
 
+def _token_count(value: Any) -> int | None:
+    return parse_token_count(value)
+
+
 def _usage(
     data: Mapping[str, Any], attributes: Mapping[str, Any], item: Mapping[str, Any]
-) -> tuple[int, int]:
+) -> tuple[int, int, bool]:
     usage = data.get("usage")
     if not isinstance(usage, Mapping):
         usage = item.get("usage")
     usage = usage if isinstance(usage, Mapping) else {}
-    prompt = usage.get("input_tokens", usage.get("prompt_tokens"))
-    completion = usage.get("output_tokens", usage.get("completion_tokens"))
-    if prompt is None:
-        prompt = attributes.get("llm.token_count.prompt")
-    if completion is None:
-        completion = attributes.get("llm.token_count.completion")
-    return _int(prompt), _int(completion)
-
-
-def _int(value: Any) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
+    prompt_raw: Any = None
+    completion_raw: Any = None
+    prompt_present = False
+    completion_present = False
+    if "input_tokens" in usage and usage.get("input_tokens") is not None:
+        prompt_raw = usage.get("input_tokens")
+        prompt_present = True
+    elif "prompt_tokens" in usage and usage.get("prompt_tokens") is not None:
+        prompt_raw = usage.get("prompt_tokens")
+        prompt_present = True
+    if "output_tokens" in usage and usage.get("output_tokens") is not None:
+        completion_raw = usage.get("output_tokens")
+        completion_present = True
+    elif "completion_tokens" in usage and usage.get("completion_tokens") is not None:
+        completion_raw = usage.get("completion_tokens")
+        completion_present = True
+    if not prompt_present and "llm.token_count.prompt" in attributes:
+        prompt_raw = attributes.get("llm.token_count.prompt")
+        prompt_present = True
+    if not completion_present and "llm.token_count.completion" in attributes:
+        completion_raw = attributes.get("llm.token_count.completion")
+        completion_present = True
+    prompt = _token_count(prompt_raw)
+    completion = _token_count(completion_raw)
+    if not (prompt_present and completion_present) or prompt is None or completion is None:
+        return 0, 0, False
+    return prompt, completion, True
 
 
 def _feedback(items: Iterable[Mapping[str, Any]]) -> dict[str, Any]:

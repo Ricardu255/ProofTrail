@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from html import escape
 from typing import Any
 
+from .redact import redact_text, sanitize_text, sanitize_value
+
 _CSS = """
 :root{
   color-scheme:dark;
@@ -221,7 +223,7 @@ _LEVEL_LABEL = {"hard": "硬门禁", "soft": "软告警", "candidate": "复核�
 
 
 def _esc(value: Any) -> str:
-    return escape(str(value))
+    return escape(sanitize_text(value))
 
 
 def _pct(value: float) -> str:
@@ -391,9 +393,20 @@ def _case_card(record: Mapping[str, Any]) -> str:
     if final_output is None:
         final_output = ""
     elif not isinstance(final_output, str):
-        final_output = json.dumps(final_output, ensure_ascii=False, sort_keys=True)
+        final_output = json.dumps(
+            sanitize_value(final_output), ensure_ascii=False, sort_keys=True
+        )
+    else:
+        final_output = sanitize_text(final_output)
+    trial_failures = record.get("trial_failures") or []
     if failed:
         brief = "；".join(str(check.get("message") or check.get("name")) for check in failed)
+    elif trial_failures:
+        brief = "；".join(
+            f"第 {item.get('trial', '?')} 次试验 {item.get('check', '')}: {item.get('message', '')}"
+            for item in trial_failures
+            if isinstance(item, Mapping)
+        )
     else:
         brief = final_output
     if len(brief) > 120:
@@ -411,6 +424,22 @@ def _case_card(record: Mapping[str, Any]) -> str:
     body: list[str] = [facts_html]
     if checks:
         body.append(_render_checks_table(checks))
+    if trial_failures:
+        rows = [
+            [
+                f"第 {item.get('trial', '?')} 次",
+                item.get("stage", ""),
+                item.get("check", ""),
+                item.get("message", ""),
+            ]
+            for item in trial_failures
+            if isinstance(item, Mapping)
+        ]
+        if rows:
+            body.append(
+                '<div class="facts"><span><b>试验失败明细</b></span></div>'
+                + _table(["试验", "阶段", "检查", "原因"], rows)
+            )
     body.append(
         '<div class="facts"><span><b>最终输出</b></span></div>'
         f'<pre class="output-box">{_esc(final_output) if final_output else "（空）"}</pre>'
@@ -469,7 +498,14 @@ def render_html(document: Mapping[str, Any]) -> str:
                 f"{check.get('name')}: {check.get('message') or check.get('name')}"
                 for check in failed_checks
             )
-            failures.append((case_id, scenario, record.get("error") or detail or "未通过"))
+            if not detail:
+                detail = "; ".join(
+                    f"第 {item.get('trial', '?')} 次试验，{item.get('stage', '')}/"
+                    f"{item.get('check', '')}: {item.get('message', '')}"
+                    for item in (record.get("trial_failures") or [])
+                    if isinstance(item, Mapping)
+                )
+            failures.append((case_id, scenario, detail or "未通过"))
         elif failed_checks or int(record.get("soft_warning_count", 0) or 0) > 0:
             detail = "; ".join(
                 f"{check.get('name')}: {check.get('message') or check.get('name')}"
@@ -585,7 +621,9 @@ def render_html(document: Mapping[str, Any]) -> str:
                 "Token 与成本",
                 f"{int(tokens.get('total', 0)):,} tokens",
                 f"输入 {int(tokens.get('input', 0)):,} · 输出 {int(tokens.get('output', 0)):,} · "
-                f"成本 {_num(cost.get('total', 0))} {cost.get('currency', '')}".strip(),
+                f"成本 {_num(cost.get('total', 0))} {cost.get('currency', '')}（按配置单价估算，"
+                f"计价来源 {'已配置' if cost.get('pricing_configured') is True else '未确认'}，"
+                f"用量 {'已知' if tokens.get('usage_known') is True else '未知'}）".strip(),
                 "neutral",
             ),
             (
@@ -759,11 +797,12 @@ def render_html(document: Mapping[str, Any]) -> str:
                 "通过" if check.get("passed") else "未通过",
                 _num(check.get("actual")),
                 check.get("expected", ""),
+                check.get("message", ""),
             ]
             for check in policy_gate.get("checks") or []
         ]
         if rows:
-            parts.append(_table(["规则", "结果", "实际值", "要求"], rows))
+            parts.append(_table(["规则", "结果", "实际值", "要求", "说明"], rows))
         else:
             parts.append('<p class="empty-state">策略文件没有任何规则。</p>')
         parts.append("</section>")
@@ -913,4 +952,4 @@ def render_html(document: Mapping[str, Any]) -> str:
 </script>"""
     )
     parts.append("</body></html>")
-    return "\n".join(parts)
+    return redact_text("\n".join(parts))

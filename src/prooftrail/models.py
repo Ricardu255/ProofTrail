@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -11,6 +12,113 @@ RULE_OPERATORS = frozenset(
     {"eq", "ne", "contains", "not_contains", "max", "min", "in", "exists", "regex"}
 )
 CHECK_LEVELS = frozenset({"hard", "soft", "candidate"})
+TOKEN_FIELDS = ("prompt_tokens", "input_tokens", "completion_tokens", "output_tokens")
+
+
+def parse_duration_ms(value: Any) -> float | None:
+    """Return a valid non-negative finite duration, or ``None`` for missing/invalid values."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def _is_llm_event(event: Any) -> bool:
+    if hasattr(event, "is_tool"):
+        if event.is_tool:
+            return False
+        module = str(getattr(event, "module", "") or "")
+    else:
+        fields = event.get("fields") or {}
+        span_type = None
+        if isinstance(fields, Mapping):
+            span_type = fields.get("span_type") or fields.get("kind")
+        if (
+            span_type == "tool"
+            or event.get("module") in {"Tool", "OpenAITool"}
+            or (isinstance(fields, Mapping) and fields.get("tool_name"))
+        ):
+            return False
+        module = str(event.get("module") or "")
+    normalized = module.lower()
+    return "llm" in normalized or normalized in {"model", "chat", "completion"}
+
+
+def _event_token_keys_present(event: Any) -> bool:
+    tokens = event.tokens if hasattr(event, "tokens") else event.get("tokens")
+    if not isinstance(tokens, Mapping):
+        return False
+    return any(key in tokens for key in TOKEN_FIELDS)
+
+
+def parse_token_count(value: Any) -> int | None:
+    """Accept a non-negative integer count (or integral finite number), never bool/None/fractions."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        if not math.isfinite(value) or value < 0 or not value.is_integer():
+            return None
+        return int(value)
+    return None
+
+
+def extract_token_counts(tokens: Any) -> tuple[int, int, bool]:
+    """Return ``(input_tokens, output_tokens, known)`` for one event's token mapping."""
+    if not isinstance(tokens, Mapping):
+        return 0, 0, False
+    prompt: int | None = 0
+    completion: int | None = 0
+    prompt_present = False
+    completion_present = False
+    if "prompt_tokens" in tokens:
+        prompt_present = True
+        prompt = parse_token_count(tokens.get("prompt_tokens"))
+    elif "input_tokens" in tokens:
+        prompt_present = True
+        prompt = parse_token_count(tokens.get("input_tokens"))
+    if "completion_tokens" in tokens:
+        completion_present = True
+        completion = parse_token_count(tokens.get("completion_tokens"))
+    elif "output_tokens" in tokens:
+        completion_present = True
+        completion = parse_token_count(tokens.get("output_tokens"))
+    if not prompt_present and not completion_present:
+        return 0, 0, False
+    if prompt is None or completion is None:
+        return 0, 0, False
+    return prompt, completion, True
+
+
+def trace_token_counts(events: Any) -> tuple[int, int, bool]:
+    """Aggregate token counts across billable LLM events and events reporting tokens."""
+    relevant = [
+        event
+        for event in list(events)
+        if _is_llm_event(event) or _event_token_keys_present(event)
+    ]
+    if not relevant:
+        return 0, 0, False
+    input_tokens = 0
+    output_tokens = 0
+    all_known = True
+    for event in relevant:
+        tokens = event.tokens if hasattr(event, "tokens") else event.get("tokens")
+        prompt, completion, known = extract_token_counts(tokens)
+        if not known:
+            all_known = False
+            continue
+        input_tokens += prompt
+        output_tokens += completion
+    return input_tokens, output_tokens, all_known
+
+
+def tokens_recorded(events: Any) -> bool:
+    """Whether every billable LLM event (and any event reporting tokens) has valid token fields."""
+    return trace_token_counts(events)[2]
 
 
 def to_jsonable(value: Any) -> Any:
@@ -87,6 +195,7 @@ class TraceEvent:
     fields: Mapping[str, Any] = field(default_factory=dict)
     tokens: Mapping[str, int] = field(default_factory=dict)
     reason: str = ""
+    duration_known: bool = True
 
     @property
     def is_tool(self) -> bool:
@@ -186,6 +295,8 @@ class CaseResult:
     llm_review: dict[str, Any] = field(default_factory=dict)
     state: Any = None
     trial_states: tuple[Any, ...] = ()
+    trial_failures: tuple[dict[str, Any], ...] = ()
+    trial_metric_rows: tuple[dict[str, Any], ...] = ()
 
     @property
     def hard_pass(self) -> bool:
@@ -199,39 +310,27 @@ class CaseResult:
 
     @property
     def soft_warning_count(self) -> int:
-        return sum(
-            1 for check in self.checks if check.level in {"soft", "candidate"} and not check.passed
-        )
+        keys: set[tuple[str, str]] = set()
+        for check in self.checks:
+            if check.level in {"soft", "candidate"} and not check.passed:
+                keys.add((check.layer, check.name))
+        for item in self.trial_failures:
+            if item.get("level") in {"soft", "candidate"}:
+                keys.add((str(item.get("stage") or ""), str(item.get("check") or "")))
+        return len(keys)
 
     def trial_metrics(self) -> list[dict[str, Any]]:
-        """Per-trial token/latency usage so multi-trial runs are costed accurately."""
+        """Per-trial token/latency/tool usage so multi-trial runs are costed accurately."""
+        if self.trial_metric_rows:
+            return [dict(row) for row in self.trial_metric_rows]
         rows: list[dict[str, Any]] = []
         for index, trace in enumerate(self.traces):
-            prompt_tokens = 0
-            completion_tokens = 0
-            for event in trace.events:
-                tokens = event.tokens or {}
-                prompt_tokens += int(
-                    tokens.get("prompt_tokens", tokens.get("input_tokens", 0)) or 0
-                )
-                completion_tokens += int(
-                    tokens.get("completion_tokens", tokens.get("output_tokens", 0)) or 0
-                )
             wall = (
                 self.trial_wall_ms[index]
                 if index < len(self.trial_wall_ms)
                 else self.wall_ms
             )
-            rows.append(
-                {
-                    "tokens_input": prompt_tokens,
-                    "tokens_output": completion_tokens,
-                    "event_latency_ms": round(
-                        sum(float(event.duration_ms) for event in trace.events), 2
-                    ),
-                    "wall_ms": round(float(wall), 2),
-                }
-            )
+            rows.append(trace_metric_row(trace, wall))
         return rows
 
     def to_record(self) -> dict[str, Any]:
@@ -246,13 +345,7 @@ class CaseResult:
             },
             "input": to_jsonable(self.case.input),
             "expected": to_jsonable(self.case.expected),
-            "metadata": to_jsonable(
-                {
-                    key: value
-                    for key, value in self.case.metadata.items()
-                    if key not in {"trace", "final_answer"}
-                }
-            ),
+            "metadata": to_jsonable(self.case.metadata),
             "trace": self.traces[0].as_mapping() if self.traces else None,
             "traces_count": len(self.traces),
             "trial_metrics": self.trial_metrics(),
@@ -260,6 +353,7 @@ class CaseResult:
             "hard_pass": self.hard_pass,
             "soft_warning_count": self.soft_warning_count,
             "trial_hard_passes": list(self.trial_hard_passes) or [self.hard_pass],
+            "trial_failures": to_jsonable(self.trial_failures),
             "wall_ms": round(self.wall_ms, 2),
             "llm_review": to_jsonable(self.llm_review),
             "error": self.error,
@@ -271,6 +365,44 @@ class CaseResult:
         return record
 
 
+def trace_metric_row(trace: NormalizedTrace, wall_ms: float) -> dict[str, Any]:
+    """Metric evidence observed from one completed trace."""
+    prompt_tokens, completion_tokens, token_known = trace_token_counts(trace.events)
+    calls = trace.tool_calls()
+    events_count = len(trace.events)
+    return {
+        "tokens_input": prompt_tokens,
+        "tokens_output": completion_tokens,
+        "tokens_known": token_known,
+        "events_count": events_count,
+        "latency_known": events_count > 0
+        and all(event.duration_known for event in trace.events),
+        "tool_calls": len(calls),
+        "failed_tool_calls": sum(1 for call in calls if not call.succeeded),
+        "tool_calls_known": True,
+        "event_latency_ms": round(
+            sum(float(event.duration_ms) for event in trace.events), 2
+        ),
+        "wall_ms": round(float(wall_ms), 2),
+    }
+
+
+def missing_trial_metric_row(wall_ms: float) -> dict[str, Any]:
+    """Metric row for an attempted trial that produced no readable trace."""
+    return {
+        "tokens_input": 0,
+        "tokens_output": 0,
+        "tokens_known": False,
+        "events_count": 0,
+        "latency_known": False,
+        "tool_calls": 0,
+        "failed_tool_calls": 0,
+        "tool_calls_known": False,
+        "event_latency_ms": 0.0,
+        "wall_ms": round(float(wall_ms), 2),
+    }
+
+
 @dataclass(frozen=True)
 class RunContext:
     run_id: str
@@ -278,6 +410,7 @@ class RunContext:
     source: str
     attempt: int
     timeout_seconds: float
+    trial: int = 1
 
 
 @dataclass(frozen=True)
@@ -296,6 +429,8 @@ class ProjectAdapter:
     max_concurrency: int | None = None
     extra_checks: Any = None  # optional Callable[[EvalCase, NormalizedTrace], list[CheckResult]]
     read_state: Any = None  # optional Callable[[Any, EvalCase], Any] -> final environment state
+    reread_safe: bool = True  # read_trace/read_state can be retried against the same handle
+    idempotent_retries: bool = False  # call_agent replay is explicitly idempotent for one trial
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -308,3 +443,7 @@ class ProjectAdapter:
             raise TypeError("extra_checks must be callable")
         if self.read_state is not None and not callable(self.read_state):
             raise TypeError("read_state must be callable")
+        if not isinstance(self.reread_safe, bool):
+            raise TypeError("reread_safe must be a boolean")
+        if not isinstance(self.idempotent_retries, bool):
+            raise TypeError("idempotent_retries must be a boolean")

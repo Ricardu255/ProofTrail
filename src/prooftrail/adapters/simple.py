@@ -28,7 +28,15 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ..models import EvalCase, NormalizedTrace, ProjectAdapter, Rule, RunContext, TraceEvent
+from ..models import (
+    EvalCase,
+    NormalizedTrace,
+    ProjectAdapter,
+    Rule,
+    RunContext,
+    TraceEvent,
+    parse_duration_ms,
+)
 
 _OUTPUT_KEYS = ("output", "answer", "final_output", "text")
 _STEP_KEYS = ("steps", "events")
@@ -155,14 +163,16 @@ def _to_handle(
                 steps_raw = list(result[key])
                 break
         if not steps_raw and ("duration_ms" in result or result.get("tokens")):
-            steps_raw = [
-                {
-                    "type": "llm",
-                    "name": "answer",
-                    "duration_ms": result.get("duration_ms", 0.0),
-                    "tokens": result.get("tokens") or {},
-                }
-            ]
+            inferred: dict[str, Any] = {
+                "type": "llm",
+                "name": "answer",
+                "tokens": result.get("tokens") or {},
+            }
+            if "duration_ms" in result and result.get("duration_ms") is not None:
+                inferred["duration_ms"] = result["duration_ms"]
+            if "duration_known" in result:
+                inferred["duration_known"] = result["duration_known"]
+            steps_raw = [inferred]
         fields = dict(result.get("fields") or {})
         feedback = dict(result.get("feedback") or {})
         trace_id = str(result.get("trace_id") or default_trace_id)
@@ -189,7 +199,12 @@ def _to_handle(
 
 def _step_to_event(item: Any) -> TraceEvent:
     if not isinstance(item, Mapping):
-        return TraceEvent(module="LLM", action="step", fields={"output": _stringify(item)})
+        return TraceEvent(
+            module="LLM",
+            action="step",
+            fields={"output": _stringify(item)},
+            duration_known=False,
+        )
     step_type = str(item.get("type") or item.get("kind") or "llm").lower()
     name = str(item.get("name") or item.get("action") or step_type)
     ok = bool(item.get("ok", True))
@@ -208,15 +223,20 @@ def _step_to_event(item: Any) -> TraceEvent:
         module = str(item.get("module") or "LLM")
     if item.get("output") not in (None, ""):
         fields.setdefault("output", item["output"])
+    parsed_duration = parse_duration_ms(item.get("duration_ms"))
+    duration_known = parsed_duration is not None and item.get("duration_known") is not False
+    raw_tokens = item.get("tokens")
+    tokens = dict(raw_tokens) if isinstance(raw_tokens, Mapping) else {}
     return TraceEvent(
         module=module,
         action=name,
         status=status,
-        duration_ms=float(item.get("duration_ms", 0.0) or 0.0),
+        duration_ms=parsed_duration if parsed_duration is not None else 0.0,
         error=str(error) if error is not None else None,
         fields=fields,
-        tokens=dict(item.get("tokens") or {}),
+        tokens=tokens,
         reason=str(item.get("reason") or ""),
+        duration_known=duration_known,
     )
 
 

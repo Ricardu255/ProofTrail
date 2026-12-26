@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
-from .metrics import compare_documents
+from .metrics import (
+    compare_documents,
+    cost_evidence,
+    latency_evidence,
+    metric_int,
+    metric_ratio,
+    tool_error_evidence,
+)
 
 _TOP_LEVEL_KEYS = {
     "min_cases",
@@ -26,56 +34,125 @@ def evaluate_policy(
     policy: Mapping[str, Any],
     baseline: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate a run document against a policy and return pass/fail checks."""
+    """Evaluate a run document against a policy and return pass/fail checks.
+
+    Only metrics explicitly requested by the policy are checked. A required
+    metric without evidence (missing summary field, zero samples, unconfigured
+    pricing or incomplete coverage) fails the check instead of being treated as
+    zero. Measured zero values still pass.
+    """
+    if not isinstance(document, Mapping):
+        raise ValueError("document must be a JSON object")
     if not isinstance(policy, Mapping):
         raise ValueError("policy must be a JSON object")
     unknown = set(policy) - _TOP_LEVEL_KEYS
     if unknown:
         raise ValueError(f"unknown policy key(s): {', '.join(sorted(map(str, unknown)))}")
 
-    summary = document.get("summary") or {}
+    summary_raw = document.get("summary")
+    if summary_raw is None:
+        summary: Mapping[str, Any] = {}
+    elif not isinstance(summary_raw, Mapping):
+        raise ValueError("summary must be a JSON object")
+    else:
+        summary = summary_raw
     checks: list[dict[str, Any]] = []
 
-    def add(name: str, passed: bool, actual: Any, expected: str, message: str = "") -> None:
+    def add(
+        name: str,
+        passed: bool,
+        actual: Any,
+        expected: str,
+        message: str = "",
+        reason: str = "",
+    ) -> None:
         checks.append(
             {
                 "name": name,
                 "passed": bool(passed),
                 "actual": actual,
                 "expected": expected,
-                "message": message or ("passed" if passed else f"actual={actual!r} expected {expected}"),
+                "message": message
+                or ("passed" if passed else f"actual={actual!r} expected {expected}"),
+                "reason": reason or ("ok" if passed else "threshold"),
             }
         )
 
+    def add_missing(name: str, expected: str, reason: str, message: str) -> None:
+        add(name, False, None, expected, message=message, reason=reason)
+
     if "min_cases" in policy:
         minimum = _non_negative_int(policy["min_cases"], "min_cases")
-        actual_cases = int(summary.get("cases", 0))
-        add("min_cases", actual_cases >= minimum, actual_cases, f">= {minimum}")
+        if "cases" not in summary or summary["cases"] is None:
+            add_missing(
+                "min_cases",
+                f">= {minimum}",
+                "missing_evidence",
+                "missing evidence: summary.cases is unavailable",
+            )
+        else:
+            actual_cases = metric_int(summary["cases"], "summary.cases")
+            add("min_cases", actual_cases >= minimum, actual_cases, f">= {minimum}")
 
     if "min_task_success_rate" in policy:
         threshold = _ratio(policy["min_task_success_rate"], "min_task_success_rate")
-        rate = float(summary.get("task_success_rate", 0.0))
-        add("min_task_success_rate", rate >= threshold, rate, f">= {threshold}")
+        if "task_success_rate" not in summary or summary["task_success_rate"] is None:
+            add_missing(
+                "min_task_success_rate",
+                f">= {threshold}",
+                "missing_evidence",
+                "missing evidence: summary.task_success_rate is unavailable",
+            )
+        else:
+            rate = metric_ratio(
+                summary["task_success_rate"], "summary.task_success_rate"
+            )
+            add("min_task_success_rate", rate >= threshold, rate, f">= {threshold}")
 
     if "max_soft_warnings" in policy:
         maximum = _non_negative_int(policy["max_soft_warnings"], "max_soft_warnings")
-        warnings = int(summary.get("soft_warning_total", 0))
-        add("max_soft_warnings", warnings <= maximum, warnings, f"<= {maximum}")
+        if "soft_warning_total" not in summary or summary["soft_warning_total"] is None:
+            add_missing(
+                "max_soft_warnings",
+                f"<= {maximum}",
+                "missing_evidence",
+                "missing evidence: summary.soft_warning_total is unavailable",
+            )
+        else:
+            warnings = metric_int(
+                summary["soft_warning_total"], "summary.soft_warning_total"
+            )
+            add("max_soft_warnings", warnings <= maximum, warnings, f"<= {maximum}")
 
     if "max_p95_latency_ms" in policy:
         maximum_ms = _number(policy["max_p95_latency_ms"], "max_p95_latency_ms")
-        latency = float(((summary.get("latency") or {}).get("agent") or {}).get("p95_ms", 0.0))
-        add("max_p95_latency_ms", latency <= maximum_ms, latency, f"<= {maximum_ms}")
+        latency, reason, message = latency_evidence(summary)
+        if latency is None:
+            add_missing("max_p95_latency_ms", f"<= {maximum_ms}", reason, message)
+        else:
+            add("max_p95_latency_ms", latency <= maximum_ms, latency, f"<= {maximum_ms}")
 
     if "max_avg_cost" in policy:
         maximum_cost = _number(policy["max_avg_cost"], "max_avg_cost")
-        avg_cost = float((summary.get("cost") or {}).get("avg", 0.0))
-        add("max_avg_cost", avg_cost <= maximum_cost, avg_cost, f"<= {maximum_cost}")
+        avg_cost, reason, message = cost_evidence(summary)
+        if avg_cost is None:
+            add_missing("max_avg_cost", f"<= {maximum_cost}", reason, message)
+        else:
+            add(
+                "max_avg_cost",
+                avg_cost <= maximum_cost,
+                avg_cost,
+                f"<= {maximum_cost}",
+                message=message,
+            )
 
     if "max_tool_error_rate" in policy:
         maximum_rate = _ratio(policy["max_tool_error_rate"], "max_tool_error_rate")
-        error_rate = float((summary.get("tools") or {}).get("error_rate", 0.0))
-        add("max_tool_error_rate", error_rate <= maximum_rate, error_rate, f"<= {maximum_rate}")
+        error_rate, reason, message = tool_error_evidence(summary)
+        if error_rate is None:
+            add_missing("max_tool_error_rate", f"<= {maximum_rate}", reason, message)
+        else:
+            add("max_tool_error_rate", error_rate <= maximum_rate, error_rate, f"<= {maximum_rate}")
 
     if "scenarios" in policy:
         scenarios = policy["scenarios"]
@@ -156,13 +233,14 @@ def render_policy(result: Mapping[str, Any]) -> str:
     lines = [
         f"# Policy Gate — {result.get('status', 'unknown')}",
         "",
-        "| Check | Result | Actual | Expected |",
-        "| --- | --- | ---: | ---: |",
+        "| Check | Result | Actual | Expected | Reason |",
+        "| --- | --- | ---: | ---: | --- |",
     ]
     for check in result.get("checks") or []:
         status = "PASS" if check["passed"] else "FAIL"
+        message = str(check.get("message") or "").replace("|", "\\|")
         lines.append(
-            f"| {check['name']} | {status} | {check['actual']} | {check['expected']} |"
+            f"| {check['name']} | {status} | {check['actual']} | {check['expected']} | {message} |"
         )
     lines.append("")
     lines.append(f"Passed {result.get('passed', 0)}/{result.get('total', 0)} policy checks.")
@@ -179,6 +257,8 @@ def _non_negative_int(value: Any, name: str) -> int:
 def _number(value: Any, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         raise ValueError(f"{name} must be a non-negative number")
+    if not math.isfinite(float(value)):
+        raise ValueError(f"{name} must be a finite non-negative number")
     return float(value)
 
 

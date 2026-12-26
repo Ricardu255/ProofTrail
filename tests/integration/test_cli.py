@@ -146,6 +146,8 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
     args = _run_args(tmp_path, "policy-run") + [
         "--policy",
         str(ROOT / "examples" / "policy.json"),
+        "--pricing",
+        str(ROOT / "examples" / "pricing.json"),
     ]
     assert main(args) == 0
     out_dir = tmp_path / "runs" / "policy-run"
@@ -171,7 +173,13 @@ def test_cli_run_with_policy_and_review_queue(tmp_path):
 
 
 def test_cli_gate_command(tmp_path):
-    assert main(_run_args(tmp_path, "gate-run")) == 0
+    assert (
+        main(
+            _run_args(tmp_path, "gate-run")
+            + ["--pricing", str(ROOT / "examples" / "pricing.json")]
+        )
+        == 0
+    )
     results_path = tmp_path / "runs" / "gate-run" / "results.json"
 
     assert (

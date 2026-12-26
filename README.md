@@ -196,8 +196,8 @@ prooftrail gate \
   --policy examples/policy.json \
   --baseline .prooftrail/runs/<base_run>/results.json   # 仅回归策略需要
 
-# 运行后直接套策略门禁
-prooftrail run --adapter ... --cases ... --policy examples/policy.json
+# 运行后直接套策略门禁（策略若要求 max_avg_cost，需要提供 --pricing 计价来源）
+prooftrail run --adapter ... --cases ... --policy examples/policy.json --pricing examples/pricing.json
 
 # 人工复核与导出
 prooftrail review --run-id <run_id> --case-id sales-003 \
@@ -217,7 +217,32 @@ prooftrail release \
 prooftrail run --adapter ... --cases ... --run-id my-run --run-identity agent-v1 --resume
 ```
 
-退出码：`0` 通过 / `1` 存在硬失败（或 compare 检测到退化）。
+退出码：`0` 通过 / `1` 存在硬失败（或 compare 检测到退化）；严格校验或参数错误返回 `2`。
+
+## 可靠性加固（严格比较、指标证据、试验诊断与安全重试）
+
+以下行为在不改默认接口的前提下加固了比较、门禁、续跑与重试：
+
+- **严格比较**：`compare --require-same-dataset` 和 `gate --require-same-dataset` 共用同一套校验，先核对两侧明细（非空、`case_id` 非空且唯一、两侧 ID 集合一致）、运行状态（缺失/矛盾/`running` 拒绝，已完成的 `failed` 允许比较）、用例数/硬失败数/成功率与声明一致，并核对 `hard_pass`、`trial_hard_passes`、`checks`、`error` 与 `status` 的跨字段一致性（各轮都通过但全局硬规则失败如重复 `trace_id` 仍允许），再校验汇总指标为有限数值，用每条记录还原 `EvalCase` 重算 `case_manifest`/`manifest_digest` 核对 `dataset_digest`，最后比较两侧内容。非法指标触发输入错误并返回退出码 `2`。任何不一致都返回退出码 `2`，stderr 指出 `baseline`/`candidate` 与原因。普通 `compare`（不带该参数）仍支持子集分析、增删用例与旧报告读取，并在报告的「完整性校验」中给出警告；重复 `case_id` 不再静默覆盖。新生成的 `results.json` 在顶层 `metadata` 完整保存 case metadata，旧版被裁剪过 `metadata` 的报告可继续做非严格比较，但严格模式会提示无法重算摘要。
+- **指标必须有证据**：策略显式要求的阈值才检查；摘要缺少字段、零样本、未配置计价或样本覆盖不完整时，对应检查失败并给出原因（`reason` 字段与报告 Reason 列），不再把缺测当成 `0`。`latency.*` 增加 `samples/covered_cases/total_cases`，`tokens` 增加 `usage_known/covered_cases/total_cases`，`cost` 增加 `estimated/pricing_configured/pricing_source/input_price_configured/output_price_configured/missing_price_directions/usage_known/usage_cases`，`tools` 按各 trial 工具调用总数汇总并增加 `evidence_complete/covered_cases/total_cases`。轨迹没有事件或事件未上报耗时（例如 `simple_adapter` 返回 dict 时省略 `duration_ms`）时事件延迟无样本（显式采集到的 `0 ms` 有效）；计价要求用到的计费方向都有单价，缺少分方向单价证据的历史报告只有策略指定成本阈值时才会被拦截并提示 `prooftrail report --run-id <id> --pricing <file>` 重新汇总；计划轮次中某轮读轨迹失败会使该用例的延迟/费用证据不完整（未执行轮次不补 0）；旧版多 trial 记录只有首轮工具证据时标记覆盖不足。实测为零（例如显式免费单价且有用量、工具调用全部成功）仍可通过；没有工具调用时 `max_tool_error_rate` 标为 `no_samples` 并阻止放行。引擎在启动前校验 `--pricing`，非法单价返回退出码 `2` 且不调用 Agent、不写入 run 记录；配置随 run metadata 持久化，`store.load_document()` 重载后仍能判断计价来源。
+- **试验失败明细**：每条结果新增 `trial_failures`（`trial` 第几次试验、`stage` 阶段、`check` 检查名、`level`、`message`），Markdown/HTML 报告列出「第 2 次试验，最终状态 done 不符合预期」之类的定位信息；复核队列与 Markdown 报告会同时纳入各轮 soft/candidate 失败（按用例与规则去重并保留轮次），并补充脱敏后的 `trial_failures`/`trial_failure_summary`。顶层 `checks` 仍沿用首轮语义，失败用例数不会按轮次重复计数，软警告按用例和规则跨轮去重；检查阶段（含 `extra_checks`）抛异常会记在对应轮次并保留此前轨迹与检查、不重放 Agent；未执行的 trial 不会补成已完成结果。可分享报告与新增诊断只输出阶段、轮次、异常类型、字段路径和安全原因，嵌套 `token`/secret 字段、带引号/空格/逗号/转义的结构化值、数组以及 Markdown ```json 代码围栏中的结构化内容会被脱敏（围栏前后文本与无敏感内容的普通代码保持原样）；比较在原始值上判定变化、仅对展示脱敏（脱敏后展示相同的变更给出安全占位说明），原始明细仍保留在 `results.json`。旧数据库重新生成报告时，复核队列将框架 `execution_error`/`check_error` 投影为安全信息（保留检查名、轮次与阶段），不重写数据库；原始 `results.json` 中仍保留历史异常原文。
+- **比较可比性**：`compare` 复用门禁的指标证据规则；任一侧明确缺测或样本覆盖不足时，`p95_latency_ms`、`avg_tokens`、`avg_cost` 的差值为 `null` 且不参与 improved/regressed/mixed 判定，`metric_availability` 与 Markdown 报告列出不可比原因。缺失耗时不会推导出“变快/变慢”，缺失计价证据不会推导出成本改善；真实质量退化与可比较指标仍按原逻辑判定。
+- **内置适配器证据**：`simple_adapter`、`make_replay_adapter` 与 `load_openai_traces` 只在原始数据确实提供有效耗时/用量时记录证据：token 计数仅接受非负整数（含合法小数形式的整数值与实际 `0`），`null`、布尔、空串、负数、非有限数及非整数小数均按缺测/无效处理，单方向上报仍兼容；无效类型（空字符串、布尔、负数、NaN）、结束时间早于开始时间、缺少 `duration_ms` 或显式 `duration_known=False`（三个内置入口一致，且优先于时间推算）均按缺测处理；OpenAI span 仅在存在完整 usage 时写入 token 计数，多计费 span 混合缺测会标为用量覆盖不足，工具等非计费 span 无需 token。自定义适配器的 `TraceEvent` 默认仍为 `duration_known=True`。
+- **首个可见差异**：`compare` 的 `case_diffs[*].first_divergence` 给出 `category / step / baseline / candidate / trial / evidence_scope`。按工具名 → 稳定参数（忽略 `span_id`/`request_id`/耗时/随机 ID 等噪声）→ 执行状态 → 最终状态 → 最终输出的顺序定位第一个差异；参数值在诊断与 Markdown 中隐藏（只展示字段路径、工具名与简短结果）。多 trial 仅保存首轮轨迹时标明证据来自第 1 次试验，不用首轮解释后续轮次失败；`insufficient_evidence` 与 `no_visible_divergence` 分开。
+- **续跑去重**：同一 run 反复 `--resume` 时，框架生成的 `unique_trace_id` 检查按冲突保留一条并收敛旧数据中的重复项，不改动其他规则与失败原因；追加新用例后发生冲突时旧行与新行都会标记。
+- **读取重试与调用幂等**：同一次试验尝试中的 `call_agent`、`read_trace`、`read_state` 与安全重读共用同一工作线程，兼容默认创建线程绑定的适配器句柄（如默认 SQLite 连接），等待方管理超时预算并区分当前阶段。`read_trace`/`read_state` 失败时，若适配器 `reread_safe=True`（默认），只针对同一句柄重读失败步骤，不会重新调用 Agent；`read_state` 失败仍保留已取得的轨迹。`call_agent` 抛异常或调用超时默认不重放（避免重复副作用）；确需重放时适配器显式声明 `idempotent_retries=True` 表示同一 trial 的调用幂等。`RunContext` 新增 `trial`（第几次试验），与 `attempt`（同一 trial 的重试序号）区分；`TypeError`/`ValueError`/`KeyError`/`AttributeError` 等类型与配置错误不重试。一次尝试内 `call_agent`、`read_trace`、`read_state` 共享同一超时预算；超时只表示调用方停止等待（线程无法强杀，迟到结果会被丢弃，不覆盖已保存结论，也不保证外部写入恰好一次）。
+
+```bash
+# 严格比较 / 严格门禁：不一致时退出码 2
+prooftrail compare --baseline base/results.json --candidate cand/results.json --require-same-dataset
+prooftrail gate --results cand/results.json --baseline base/results.json \
+  --policy examples/case_study/policy.json --require-same-dataset
+
+# 费用门禁需要明确的计价来源
+prooftrail run --adapter examples/case_study/adapters/support_v1.py \
+  --cases examples/case_study/cases.json --pricing examples/pricing.json
+prooftrail gate --results .prooftrail/runs/<run_id>/results.json --policy examples/policy.json
+```
 
 ## 最简接入 Agent（两步）
 
@@ -579,7 +604,9 @@ src/prooftrail/
 ├── llm.py           # 零依赖 OpenAI-compatible JSON 客户端
 ├── openai_trace.py  # OpenAI Agents SDK span JSONL → NormalizedTrace
 ├── engine.py        # 并发执行 / 重试 / 超时 / trials / 一致性 / 结果汇总
-├── policy.py        # 策略门禁：阈值、分场景、基线回归限制
+├── validation.py    # 严格比较校验：明细完整性、状态、摘要一致性与用例 manifest 还原
+├── trace_diff.py    # 首个可见差异：工具调用对齐、噪声过滤与证据轮次标注
+├── policy.py        # 策略门禁：阈值、分场景、基线回归限制（含指标证据校验）
 ├── review.py        # 人工复核统计：一致率、误报/漏报混淆矩阵
 ├── store.py         # SQLAlchemy 2.0 存储层（SQLite WAL 默认 / PostgreSQL 可选）+ 断点恢复校验 + 人工复核
 ├── bfcl.py          # BFCL 数据集 schema 转换与工具调用判分
