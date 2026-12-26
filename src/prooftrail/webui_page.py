@@ -1027,7 +1027,7 @@ iframe{display:block;width:100%;height:760px;border:0;background:var(--bg-deep)}
           note(label + "逐轮硬检查通过：" + (summary.total ? summary.passed + "/" + summary.total : "未知"));
           for (const f of summary.failures) {
             const name = f.check ? f.stage + "/" + f.check : "缺少检查明细";
-            note("第 " + f.trial + " 次试验 · " + f.level + " · " + name);
+            note("第 " + f.trial + " 次试验 · " + f.level + " · " + name + (f.hint ? " · " + f.hint : ""));
           }
         }
         note("轨迹对比（仅首轮，不推断其他轮次的原因）");

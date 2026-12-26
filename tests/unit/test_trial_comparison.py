@@ -67,3 +67,20 @@ def test_missing_legacy_failure_detail_does_not_invent_a_check():
     text = render_compare(compare_documents(old, new))
     assert "第 2 次试验" in text and "缺少检查明细" in text
     assert "tool_args" not in text
+
+
+def test_secret_value_and_sensitive_path_are_not_reported():
+    from prooftrail.behavior import tool_failure_hint
+    from prooftrail.models import CheckResult
+
+    check = CheckResult(
+        "behavior", "hard", "tool_args", False,
+        actual=[{"tool": "refund", "args": {"token": "SECRET"}}],
+        expected=[{"tool": "refund", "args": {"token": "wanted"}}],
+    )
+    hint = tool_failure_hint(check)
+    assert hint["path"] == ["[hidden]"]
+    assert "SECRET" not in str(hint) and "wanted" not in str(hint)
+    hint["raw"] = "SECRET"
+    new = doc("c", [True, False], [{**failure(2), "evidence": hint}])
+    assert "SECRET" not in json.dumps(compare_documents(doc("b",[True,True]), new))

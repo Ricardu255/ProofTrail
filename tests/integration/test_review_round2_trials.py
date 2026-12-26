@@ -280,3 +280,37 @@ def test_compare_report_redacts_structured_outputs_and_arguments(tmp_path):
     text = render_compare(comparison)
     assert MARKER not in text
     assert "首个可见差异" in text
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_trial_evidence_survives_storage_without_guessing_repeated_calls(tmp_path, count):
+    def reader(handle, case):
+        calls = count if handle == 2 else 1
+        return NormalizedTrace(
+            trace_id=str(handle), final_output="ok",
+            events=tuple(TraceEvent(
+                module="Tool", action="refund", status="ok", duration_ms=1,
+                fields={"tool_input": {"order": {"amount": MARKER if handle == 2 else 299}}},
+            ) for _ in range(calls)),
+        )
+
+    metadata = {"trials": 3, "tool_behavior": {"tool_args": [
+        {"tool": "refund", "args": {"order": {"amount": 299}}}
+    ]}}
+    base = _run(tmp_path, "base", lambda handle, case: reader(1, case), metadata=metadata)
+    new = _run(tmp_path, "new", reader, metadata=metadata)
+    record = new["results"][0]
+    assert record["trial_hard_passes"] == [True, False, True]
+    failure = next(row for row in record["trial_failures"] if row["check"] == "tool_args")
+    assert failure["trial"] == 2
+    hint = failure["evidence"]
+    assert hint["tool"] == "refund"
+    assert MARKER not in json.dumps(hint)
+    text = render_compare(compare_documents(base, new))
+    assert MARKER not in text
+    if count == 1:
+        assert hint["path"] == ["order", "amount"]
+        assert "第 1 次工具调用 refund" in text and "order.amount" in text
+    else:
+        assert "position" not in hint
+        assert ("无法唯一定位" if count else "未调用") in text

@@ -11,7 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 from ._version import __version__
-from .behavior import behavior_checks, feedback_checks, tool_behavior_checks
+from .behavior import behavior_checks, feedback_checks, tool_behavior_checks, tool_failure_hint
 from .datasets import case_manifest, manifest_digest
 from .metrics import summarize_records, validate_pricing
 from .models import (
@@ -74,7 +74,9 @@ def _trial_failure(
         reason = "final_state 不符合预期"
     else:
         reason = f"check {check.name} failed"
+    hint = tool_failure_hint(check)
     return {
+        **({"evidence": hint} if hint else {}),
         "trial": trial_index,
         "stage": fail_stage,
         "check": check.name,

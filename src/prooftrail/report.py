@@ -597,6 +597,8 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                     for failure in summary["failures"]:
                         name = (f"{failure['stage']}/{failure['check']}"
                                 if "check" in failure else "缺少检查明细")
+                        if failure.get("hint"):
+                            name += " · " + failure["hint"]
                         lines.append(f"  - 第 {failure['trial']} 次试验 · {failure['level']} · {name}")
                 lines += ["", "**轨迹对比（仅首轮，不推断其他轮次的原因）**", ""]
             divergence = diff.get("first_divergence")
