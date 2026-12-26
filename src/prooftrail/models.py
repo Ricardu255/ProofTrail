@@ -11,6 +11,18 @@ RULE_OPERATORS = frozenset(
     {"eq", "ne", "contains", "not_contains", "max", "min", "in", "exists", "regex"}
 )
 CHECK_LEVELS = frozenset({"hard", "soft", "candidate"})
+TOKEN_FIELDS = ("prompt_tokens", "input_tokens", "completion_tokens", "output_tokens")
+
+
+def tokens_recorded(events: Any) -> bool:
+    """Whether any event explicitly carries token accounting fields."""
+    for event in events:
+        tokens = event.tokens if hasattr(event, "tokens") else event.get("tokens")
+        if not isinstance(tokens, Mapping):
+            continue
+        if any(key in tokens for key in TOKEN_FIELDS):
+            return True
+    return False
 
 
 def to_jsonable(value: Any) -> Any:
@@ -186,6 +198,7 @@ class CaseResult:
     llm_review: dict[str, Any] = field(default_factory=dict)
     state: Any = None
     trial_states: tuple[Any, ...] = ()
+    trial_failures: tuple[dict[str, Any], ...] = ()
 
     @property
     def hard_pass(self) -> bool:
@@ -226,6 +239,7 @@ class CaseResult:
                 {
                     "tokens_input": prompt_tokens,
                     "tokens_output": completion_tokens,
+                    "tokens_known": tokens_recorded(trace.events),
                     "event_latency_ms": round(
                         sum(float(event.duration_ms) for event in trace.events), 2
                     ),
@@ -246,13 +260,7 @@ class CaseResult:
             },
             "input": to_jsonable(self.case.input),
             "expected": to_jsonable(self.case.expected),
-            "metadata": to_jsonable(
-                {
-                    key: value
-                    for key, value in self.case.metadata.items()
-                    if key not in {"trace", "final_answer"}
-                }
-            ),
+            "metadata": to_jsonable(self.case.metadata),
             "trace": self.traces[0].as_mapping() if self.traces else None,
             "traces_count": len(self.traces),
             "trial_metrics": self.trial_metrics(),
@@ -260,6 +268,7 @@ class CaseResult:
             "hard_pass": self.hard_pass,
             "soft_warning_count": self.soft_warning_count,
             "trial_hard_passes": list(self.trial_hard_passes) or [self.hard_pass],
+            "trial_failures": to_jsonable(self.trial_failures),
             "wall_ms": round(self.wall_ms, 2),
             "llm_review": to_jsonable(self.llm_review),
             "error": self.error,
@@ -278,6 +287,7 @@ class RunContext:
     source: str
     attempt: int
     timeout_seconds: float
+    trial: int = 1
 
 
 @dataclass(frozen=True)
@@ -296,6 +306,8 @@ class ProjectAdapter:
     max_concurrency: int | None = None
     extra_checks: Any = None  # optional Callable[[EvalCase, NormalizedTrace], list[CheckResult]]
     read_state: Any = None  # optional Callable[[Any, EvalCase], Any] -> final environment state
+    reread_safe: bool = True  # read_trace/read_state can be retried against the same handle
+    idempotent_retries: bool = False  # call_agent replay is explicitly idempotent for one trial
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -308,3 +320,7 @@ class ProjectAdapter:
             raise TypeError("extra_checks must be callable")
         if self.read_state is not None and not callable(self.read_state):
             raise TypeError("read_state must be callable")
+        if not isinstance(self.reread_safe, bool):
+            raise TypeError("reread_safe must be a boolean")
+        if not isinstance(self.idempotent_retries, bool):
+            raise TypeError("idempotent_retries must be a boolean")

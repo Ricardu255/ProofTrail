@@ -100,7 +100,9 @@ def check_concurrency_and_retry() -> tuple[bool, dict[str, Any]]:
     def read_trace(handle: dict[str, Any], case: EvalCase) -> NormalizedTrace:
         return NormalizedTrace(trace_id=handle["trace_id"], final_output=handle["output"])
 
-    adapter = ProjectAdapter(name="synthetic", call_agent=call_agent, read_trace=read_trace)
+    adapter = ProjectAdapter(
+        name="synthetic", call_agent=call_agent, read_trace=read_trace, idempotent_retries=True
+    )
     cases = [EvalCase(case_id=f"ok-{i}") for i in range(118)] + [
         EvalCase(case_id="perm-1"),
         EvalCase(case_id="perm-2"),
@@ -257,9 +259,10 @@ def check_policy_gate() -> tuple[bool, dict[str, Any]]:
     cases = load_cases(ROOT / "examples" / "cases" / "smoke.json")
     adapter = load_adapter(ROOT / "examples" / "adapters" / "replay_adapter.py")
     policy = json.loads((ROOT / "examples" / "policy.json").read_text(encoding="utf-8"))
+    pricing = json.loads((ROOT / "examples" / "pricing.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as tmp:
         with ResultStore(Path(tmp) / "eval.db") as store:
-            document = EvaluationEngine(adapter, store, workers=2).run_suite(
+            document = EvaluationEngine(adapter, store, workers=2, pricing=pricing).run_suite(
                 cases, suite="smoke", source="offline"
             )
     result = evaluate_policy(document, policy)

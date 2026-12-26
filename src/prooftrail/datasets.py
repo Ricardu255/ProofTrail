@@ -53,6 +53,63 @@ def load_cases(path: str | Path, suite: str | None = None) -> list[EvalCase]:
     return cases
 
 
+def missing_result_record_fields(record: Mapping[str, Any]) -> list[str]:
+    """Return the fields a serialized result record lacks for case reconstruction.
+
+    Strict comparison refuses to fill in defaults: a missing ``expected`` or
+    ``metadata`` field would otherwise recreate a different case and hide the
+    mismatch.
+    """
+    if not isinstance(record, Mapping):
+        return ["record"]
+    missing: list[str] = []
+    case = record.get("case")
+    if not isinstance(case, Mapping):
+        missing.append("case")
+    else:
+        for key in ("case_id", "scenario", "suite"):
+            if key not in case:
+                missing.append(f"case.{key}")
+    for key in ("input", "expected", "metadata"):
+        if key not in record:
+            missing.append(key)
+    return missing
+
+
+def case_from_result_record(record: Mapping[str, Any]) -> EvalCase:
+    """Rebuild the original :class:`EvalCase` from a serialized result record."""
+    if not isinstance(record, Mapping):
+        raise ValueError("result record must be an object")
+    missing = missing_result_record_fields(record)
+    if missing:
+        raise ValueError("record is missing required field(s): " + ", ".join(missing))
+    case = record["case"]
+    assert isinstance(case, Mapping)
+    case_id = case.get("case_id")
+    if not isinstance(case_id, str) or not case_id.strip():
+        raise ValueError("case.case_id must be a non-empty string")
+    scenario = case.get("scenario")
+    suite = case.get("suite")
+    if not isinstance(scenario, str) or not scenario.strip():
+        raise ValueError(f"case {case_id}: case.scenario must be a non-empty string")
+    if not isinstance(suite, str) or not suite.strip():
+        raise ValueError(f"case {case_id}: case.suite must be a non-empty string")
+    expected = record.get("expected")
+    metadata = record.get("metadata")
+    if not isinstance(expected, Mapping):
+        raise ValueError(f"case {case_id}: expected must be an object")
+    if not isinstance(metadata, Mapping):
+        raise ValueError(f"case {case_id}: metadata must be an object")
+    return EvalCase(
+        case_id=case_id,
+        input=record.get("input"),
+        expected=dict(expected),
+        scenario=scenario,
+        metadata=dict(metadata),
+        suite=suite,
+    )
+
+
 def case_manifest(cases: Sequence[EvalCase]) -> dict[str, str]:
     """Deterministic per-case content hash used to validate resumed runs."""
     if not cases:

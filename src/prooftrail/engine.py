@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from functools import partial
 from typing import Any
 
 from ._version import __version__
@@ -30,6 +31,83 @@ from .store import ResultStore
 _DEFAULT_BATCH_SIZE = 32
 
 
+def _is_framework_unique_trace_check(check: Mapping[str, Any]) -> bool:
+    return (
+        check.get("layer") == "structure"
+        and check.get("name") == "unique_trace_id"
+        and check.get("message") == "trace_id must be unique within a run"
+    )
+
+
+def _unique_trace_id_check(trace_id: str) -> dict[str, Any]:
+    return to_jsonable(
+        CheckResult(
+            layer="structure",
+            level="hard",
+            name="unique_trace_id",
+            passed=False,
+            actual=trace_id,
+            expected="unique within the run",
+            message="trace_id must be unique within a run",
+            dimension="observability",
+        )
+    )
+
+
+def _trial_failure(
+    trial_index: int,
+    check: CheckResult,
+    *,
+    message: str | None = None,
+    stage: str | None = None,
+) -> dict[str, Any]:
+    reason = message if message is not None else (check.message or str(check.actual or ""))
+    if len(reason) > 500:
+        reason = reason[:497] + "..."
+    return {
+        "trial": trial_index,
+        "stage": stage or check.layer,
+        "check": check.name,
+        "level": check.level,
+        "message": reason,
+    }
+
+
+class _CallTimeout(TimeoutError):
+    """The worker thread is still running; its outcome is unknown."""
+
+
+class _StageTimeout(TimeoutError):
+    """A collection stage exceeded the remaining attempt budget."""
+
+    def __init__(self, stage: str, message: str):
+        super().__init__(message)
+        self.stage = stage
+
+
+class _CollectionError(Exception):
+    """Structured failure for one trial with optional partial trace evidence."""
+
+    def __init__(
+        self,
+        stage: str,
+        message: str,
+        *,
+        error_text: str | None = None,
+        trace: NormalizedTrace | None = None,
+        attempts: int = 1,
+    ):
+        super().__init__(message)
+        self.stage = stage
+        self.error_text = error_text if error_text is not None else message
+        self.trace = trace
+        self.attempts = attempts
+
+
+def _is_non_retryable_error(error: BaseException) -> bool:
+    return isinstance(error, (TypeError, ValueError, KeyError, AttributeError))
+
+
 def _call_with_timeout(fn: Callable[[], Any], timeout_seconds: float) -> Any:
     if timeout_seconds <= 0:
         return fn()
@@ -46,7 +124,7 @@ def _call_with_timeout(fn: Callable[[], Any], timeout_seconds: float) -> Any:
     thread.start()
     thread.join(timeout_seconds)
     if thread.is_alive():
-        raise TimeoutError(
+        raise _CallTimeout(
             f"case exceeded timeout of {timeout_seconds}s after {time.monotonic() - started:.2f}s"
         )
     if "error" in box:
@@ -148,7 +226,7 @@ class EvaluationEngine:
         manifest: Mapping[str, str],
     ) -> dict[str, Any]:
         dataset_digest = manifest_digest(manifest)
-        metadata = {
+        metadata: dict[str, Any] = {
             "case_count": len(cases),
             "dataset_digest": dataset_digest,
             "framework_version": __version__,
@@ -160,6 +238,8 @@ class EvaluationEngine:
             "run_identity": self.run_identity,
             "semantic_samples": self.semantic_samples,
         }
+        if self.pricing:
+            metadata["pricing"] = dict(self.pricing)
         self.store.start_run(
             run_id,
             self.adapter.name,
@@ -203,27 +283,54 @@ class EvaluationEngine:
             trace_id = (record.get("trace") or {}).get("trace_id")
             if trace_id:
                 duplicate_groups.setdefault(str(trace_id), []).append(record)
-        duplicated = {tid: rows for tid, rows in duplicate_groups.items() if len(rows) > 1}
-        if duplicated:
-            updated: list[dict[str, Any]] = []
-            for trace_id, rows in duplicated.items():
-                for record in rows:
-                    record.setdefault("checks", []).append(
-                        to_jsonable(
-                            CheckResult(
-                                layer="structure",
-                                level="hard",
-                                name="unique_trace_id",
-                                passed=False,
-                                actual=trace_id,
-                                expected="unique within the run",
-                                message="trace_id must be unique within a run",
-                                dimension="observability",
-                            )
-                        )
-                    )
+        duplicated_ids = {
+            trace_id for trace_id, rows in duplicate_groups.items() if len(rows) > 1
+        }
+        updated: list[dict[str, Any]] = []
+        for record in records:
+            trace_id = (record.get("trace") or {}).get("trace_id")
+            trace_key = str(trace_id) if trace_id else ""
+            checks = record.setdefault("checks", [])
+            framework_positions = [
+                index
+                for index, check in enumerate(checks)
+                if _is_framework_unique_trace_check(check)
+            ]
+            if trace_key in duplicated_ids:
+                if len(framework_positions) == 1:
+                    continue
+                kept = False
+                new_checks: list[dict[str, Any]] = []
+                for check in checks:
+                    if _is_framework_unique_trace_check(check):
+                        if kept:
+                            continue
+                        kept = True
+                        new_checks.append(check)
+                    else:
+                        new_checks.append(check)
+                if not kept:
+                    new_checks.append(_unique_trace_id_check(trace_key))
+                record["checks"] = new_checks
+                record["hard_pass"] = False
+                updated.append(record)
+            elif len(framework_positions) > 1:
+                # Old data may have accumulated stale duplicates on a row that
+                # is no longer in conflict; keep only the first mark and leave
+                # every other check untouched.
+                kept = False
+                new_checks = []
+                for check in checks:
+                    if _is_framework_unique_trace_check(check):
+                        if kept:
+                            continue
+                        kept = True
+                    new_checks.append(check)
+                record["checks"] = new_checks
+                if any(not check.get("passed") for check in new_checks) or record.get("error"):
                     record["hard_pass"] = False
-                    updated.append(record)
+                updated.append(record)
+        if updated:
             self.store.save_cases(run_id, updated)
             records = self.store.list_results(run_id)
 
@@ -239,6 +346,7 @@ class EvaluationEngine:
             "source": source,
             "status": status,
             "case_count": len(records),
+            "planned_case_count": len(cases),
             "hard_failures": hard_failures,
             "soft_warnings": soft_warnings,
             "workers": self.workers,
@@ -278,27 +386,91 @@ class EvaluationEngine:
             traces: list[NormalizedTrace] = []
             states: list[Any] = []
             trial_wall_ms: list[float] = []
-            for _ in range(trials):
+            trial_hard_passes: list[bool] = []
+            per_trial_checks: list[list[CheckResult]] = []
+            trial_failures: list[dict[str, Any]] = []
+            execution_error: str | None = None
+            state_available = self.adapter.read_state is not None
+            for trial_index in range(1, trials + 1):
                 trial_started = time.perf_counter()
-                trace, state = self._collect_trace(case, run_id, source)
+                try:
+                    trace, state = self._collect_trace(case, run_id, source, trial_index)
+                except _CollectionError as error:
+                    execution_error = error.error_text
+                    if error.trace is not None:
+                        traces.append(error.trace)
+                    exec_check = CheckResult(
+                        layer="structure",
+                        level="hard",
+                        name="execution_error",
+                        passed=False,
+                        actual=error.error_text,
+                        expected="successful execution and readable trace",
+                        message=f"framework or adapter execution failed ({error.stage})",
+                        dimension="observability",
+                    )
+                    trial_failures.append(
+                        _trial_failure(
+                            trial_index,
+                            exec_check,
+                            message=f"{error.stage}: {error}",
+                            stage="execution",
+                        )
+                    )
+                    per_trial_checks.append([exec_check])
+                    trial_hard_passes.append(False)
+                    trial_wall_ms.append((time.perf_counter() - trial_started) * 1000)
+                    states.append(None)
+                    break
+                except Exception as error:
+                    execution_error = str(error)
+                    exec_check = CheckResult(
+                        layer="structure",
+                        level="hard",
+                        name="execution_error",
+                        passed=False,
+                        actual=str(error),
+                        expected="successful execution and readable trace",
+                        message="framework or adapter execution failed",
+                        dimension="observability",
+                    )
+                    trial_failures.append(
+                        _trial_failure(
+                            trial_index,
+                            exec_check,
+                            message=f"framework or adapter execution failed: {error}",
+                            stage="execution",
+                        )
+                    )
+                    per_trial_checks.append([exec_check])
+                    trial_hard_passes.append(False)
+                    trial_wall_ms.append((time.perf_counter() - trial_started) * 1000)
+                    states.append(None)
+                    break
                 traces.append(trace)
                 states.append(state)
                 trial_wall_ms.append((time.perf_counter() - trial_started) * 1000)
-            state_available = self.adapter.read_state is not None
-            per_trial_checks = [
-                self._checks(case, trace, state=state, state_available=state_available)
-                for trace, state in zip(traces, states, strict=True)
-            ]
-            checks = list(per_trial_checks[0])
-            if len(traces) > 1:
+                trial_checks = self._checks(
+                    case, trace, state=state, state_available=state_available
+                )
+                per_trial_checks.append(trial_checks)
+                trial_hard_passes.append(
+                    all(check.passed for check in trial_checks if check.level == "hard")
+                )
+                for check in trial_checks:
+                    if not check.passed:
+                        trial_failures.append(_trial_failure(trial_index, check))
+            checks = list(per_trial_checks[0]) if per_trial_checks else []
+            if execution_error is not None:
+                for trial_checks in per_trial_checks:
+                    for check in trial_checks:
+                        if check.name == "execution_error" and check not in checks:
+                            checks.append(check)
+            elif len(traces) > 1:
                 checks.extend(self._consistency_checks(traces))
-            trial_hard_passes = tuple(
-                all(check.passed for check in trial_checks if check.level == "hard")
-                for trial_checks in per_trial_checks
-            )
             llm_review: dict[str, Any] = {}
             criteria = case.metadata.get("semantic_evaluators") or []
-            if criteria:
+            if criteria and traces:
                 try:
                     rows = evaluate_semantics(
                         case,
@@ -314,7 +486,7 @@ class EvaluationEngine:
                         "authoritative": False,
                         "error": str(error),
                     }
-            if self.reviewer and any(not check.passed for check in checks):
+            if self.reviewer and traces and any(not check.passed for check in checks):
                 diagnosis = diagnose_failure(case, traces[0], checks, self.reviewer)
                 if diagnosis:
                     llm_review = {**llm_review, "diagnosis": diagnosis}
@@ -325,66 +497,215 @@ class EvaluationEngine:
                 case=case,
                 traces=tuple(traces),
                 checks=checks,
-                trial_hard_passes=trial_hard_passes,
+                error=execution_error,
+                trial_hard_passes=tuple(trial_hard_passes),
                 wall_ms=(time.perf_counter() - started) * 1000,
                 trial_wall_ms=tuple(trial_wall_ms),
                 llm_review=llm_review,
                 state=states[0] if states else None,
                 trial_states=tuple(states),
+                trial_failures=tuple(trial_failures),
             )
         except Exception as error:
+            exec_check = CheckResult(
+                layer="structure",
+                level="hard",
+                name="execution_error",
+                passed=False,
+                actual=str(error),
+                expected="successful execution and readable trace",
+                message="framework or adapter execution failed",
+                dimension="observability",
+            )
             return CaseResult(
                 run_id=run_id,
                 suite=case.suite,
                 source=source,
                 case=case,
-                checks=[
-                    CheckResult(
-                        layer="structure",
-                        level="hard",
-                        name="execution_error",
-                        passed=False,
-                        actual=str(error),
-                        expected="successful execution and readable trace",
-                        message="framework or adapter execution failed",
-                        dimension="observability",
-                    )
-                ],
+                checks=[exec_check],
                 error=str(error),
                 trial_hard_passes=(False,),
                 wall_ms=(time.perf_counter() - started) * 1000,
+                trial_failures=(
+                    _trial_failure(
+                        1,
+                        exec_check,
+                        message=f"framework or adapter execution failed: {error}",
+                        stage="execution",
+                    ),
+                ),
             )
+
+    def _run_stage(
+        self, fn: Callable[[], Any], deadline: float | None, stage: str
+    ) -> Any:
+        if self.timeout_seconds <= 0:
+            return fn()
+        assert deadline is not None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _StageTimeout(
+                stage, f"{stage} timeout after {self.timeout_seconds}s (attempt budget exhausted)"
+            )
+        try:
+            return _call_with_timeout(fn, remaining)
+        except _CallTimeout as error:
+            raise _StageTimeout(
+                stage,
+                f"{stage} timeout after {self.timeout_seconds}s: {error}",
+            ) from error
+
+    def _fresh_deadline(self) -> float | None:
+        if self.timeout_seconds <= 0:
+            return None
+        return time.monotonic() + self.timeout_seconds
 
     def _collect_trace(
-        self, case: EvalCase, run_id: str, source: str
+        self, case: EvalCase, run_id: str, source: str, trial_index: int = 1
     ) -> tuple[NormalizedTrace, Any]:
         need_state = case.metadata.get("final_state") is not None
-        last_error: Exception | None = None
-        for attempt in range(self.retries + 1):
-            context = RunContext(
-                run_id=run_id,
-                suite=case.suite,
-                source=source,
-                attempt=attempt,
-                timeout_seconds=self.timeout_seconds,
-            )
+        retries_used = 0
+        call_attempt = 0
+        have_handle = False
+        have_trace = False
+        have_state = False
+        handle: Any = None
+        trace: NormalizedTrace | None = None
+        state: Any = None
+        deadline = self._fresh_deadline()
+        stage = "call_agent"
 
-            def call_and_read(ctx: RunContext = context) -> tuple[NormalizedTrace, Any]:
-                handle = self.adapter.call_agent(case, ctx)
-                trace = self.adapter.read_trace(handle, case)
-                if not isinstance(trace, NormalizedTrace):
-                    raise TypeError("read_trace must return NormalizedTrace")
-                state = None
-                if need_state and self.adapter.read_state is not None:
-                    state = self.adapter.read_state(handle, case)
-                return trace, state
-
+        while True:
             try:
-                return _call_with_timeout(call_and_read, self.timeout_seconds)
+                if not have_handle:
+                    stage = "call_agent"
+                    context = RunContext(
+                        run_id=run_id,
+                        suite=case.suite,
+                        source=source,
+                        attempt=call_attempt,
+                        timeout_seconds=self.timeout_seconds,
+                        trial=trial_index,
+                    )
+                    handle = self._run_stage(
+                        partial(self.adapter.call_agent, case, context), deadline, stage
+                    )
+                    have_handle = True
+                if not have_trace:
+                    stage = "read_trace"
+                    raw_trace = self._run_stage(
+                        partial(self.adapter.read_trace, handle, case), deadline, stage
+                    )
+                    if not isinstance(raw_trace, NormalizedTrace):
+                        raise TypeError("read_trace must return NormalizedTrace")
+                    trace = raw_trace
+                    have_trace = True
+                if need_state and self.adapter.read_state is not None and not have_state:
+                    stage = "read_state"
+                    state = self._run_stage(
+                        partial(self.adapter.read_state, handle, case), deadline, stage
+                    )
+                    have_state = True
+                assert trace is not None
+                return trace, state
+            except _StageTimeout as error:
+                stage = error.stage
+                if (
+                    stage == "call_agent"
+                    and self.adapter.idempotent_retries
+                    and retries_used < self.retries
+                ):
+                    retries_used += 1
+                    call_attempt += 1
+                    have_handle = False
+                    have_trace = False
+                    have_state = False
+                    handle = None
+                    trace = None
+                    state = None
+                    deadline = self._fresh_deadline()
+                    continue
+                if stage == "call_agent" and not self.adapter.idempotent_retries:
+                    message = (
+                        "call_agent timeout; outcome unknown and adapter does not declare "
+                        "idempotent_retries (not retried)"
+                    )
+                else:
+                    message = f"{stage} timeout; thread may still be running (not retried)"
+                raise _CollectionError(
+                    stage,
+                    message,
+                    error_text=str(error),
+                    trace=trace,
+                    attempts=retries_used + 1,
+                ) from error
             except Exception as error:
-                last_error = error
-        assert last_error is not None
-        raise last_error
+                current_stage = stage
+                if _is_non_retryable_error(error):
+                    raise _CollectionError(
+                        current_stage,
+                        f"{current_stage} failed with non-retryable "
+                        f"{type(error).__name__}: {error} (not retried)",
+                        error_text=str(error),
+                        trace=trace,
+                        attempts=retries_used + 1,
+                    ) from error
+                if current_stage in {"read_trace", "read_state"} and not self.adapter.reread_safe:
+                    raise _CollectionError(
+                        current_stage,
+                        f"{current_stage} failed: {error} "
+                        "(adapter does not allow safe re-read: reread_safe=False)",
+                        error_text=str(error),
+                        trace=trace,
+                        attempts=retries_used + 1,
+                    ) from error
+                if current_stage == "call_agent" and not self.adapter.idempotent_retries:
+                    raise _CollectionError(
+                        current_stage,
+                        f"call_agent failed: {error} "
+                        "(not retried: adapter does not declare idempotent_retries)",
+                        error_text=str(error),
+                        trace=trace,
+                        attempts=retries_used + 1,
+                    ) from error
+                if retries_used >= self.retries:
+                    if current_stage == "call_agent":
+                        raise _CollectionError(
+                            current_stage,
+                            f"call_agent failed after {retries_used + 1} attempt(s): {error}",
+                            error_text=str(error),
+                            trace=trace,
+                            attempts=retries_used + 1,
+                        ) from error
+                    raise _CollectionError(
+                        current_stage,
+                        f"{current_stage} failed after {retries_used + 1} attempt(s): {error}",
+                        error_text=str(error),
+                        trace=trace,
+                        attempts=retries_used + 1,
+                    ) from error
+                retries_used += 1
+                deadline = self._fresh_deadline()
+                # Re-run only the failed stage against the same handle. The
+                # call attempt number only increments when the agent is invoked
+                # again, so two trials (trial field) stay distinct from retries.
+                if current_stage == "call_agent":
+                    have_handle = False
+                    have_trace = False
+                    have_state = False
+                    handle = None
+                    trace = None
+                    state = None
+                    call_attempt += 1
+                elif current_stage == "read_trace":
+                    have_trace = False
+                    have_state = False
+                    trace = None
+                    state = None
+                elif current_stage == "read_state":
+                    have_state = False
+                    state = None
+                continue
 
     def _checks(
         self,

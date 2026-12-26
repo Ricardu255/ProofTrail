@@ -8,6 +8,7 @@ import pytest
 from prooftrail import EvaluationEngine, ResultStore, load_adapter, load_cases
 from prooftrail.metrics import compare_documents
 from prooftrail.policy import evaluate_policy
+from prooftrail.report import render_compare
 
 ROOT = Path(__file__).resolve().parents[2]
 CASE_DIR = ROOT / "examples" / "case_study"
@@ -83,6 +84,24 @@ def test_case_study_v1_passes_and_v2_regresses(tmp_path):
     assert "state/final_state:refunds" in by_id["refund-009"]["new_failed_checks"]
     assert by_id["refund-009"]["tools_changed"] is True
     assert by_id["refund-009"]["output_changed"] is True
+
+    # Phase C2: refund-014's first two tool calls agree; the third switches
+    # from escalate_ticket to process_refund.
+    refund_014 = by_id["refund-014"]["first_divergence"]
+    assert refund_014["category"] == "tool_name"
+    assert refund_014["step"] == 3
+    assert refund_014["baseline"] == "escalate_ticket"
+    assert refund_014["candidate"] == "process_refund"
+    assert refund_014["trial"] == 1
+    assert refund_014["evidence_scope"] == "single_trial"
+    assert "SO1014" not in str(refund_014)
+    compare_text = render_compare(comparison)
+    assert "首个可见差异" in compare_text
+    assert "第 3 步" in compare_text
+    assert "escalate_ticket" in compare_text and "process_refund" in compare_text
+    # Diagnostics do not change the publish decision.
+    assert comparison["verdict"] == "regressed"
+    assert by_id["refund-014"]["direction"] == "regressed"
 
     policy = json.loads((CASE_DIR / "policy.json").read_text(encoding="utf-8"))
     gate = evaluate_policy(v2, policy, v1)

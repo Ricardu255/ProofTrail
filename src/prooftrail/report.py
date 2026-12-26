@@ -104,6 +104,18 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     tools = summary.get("tools") or {}
     reliability = summary.get("reliability") or {}
     sequence = tools.get("sequence_match") or {}
+    pricing_configured = cost.get("pricing_configured")
+    if pricing_configured is None and "pricing_source" in cost:
+        pricing_configured = cost.get("pricing_source") == "configured"
+    pricing_label = (
+        "configured" if pricing_configured is True
+        else ("unconfigured" if pricing_configured is False else "unknown")
+    )
+    usage_known = tokens.get("usage_known", cost.get("usage_known"))
+    usage_label = (
+        "known" if usage_known is True
+        else ("unknown" if usage_known is False else "unknown")
+    )
 
     lines += [
         "",
@@ -129,7 +141,11 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             f"| Tokens | input {tokens.get('input', 0)}, output {tokens.get('output', 0)}, "
             f"avg/case {tokens.get('avg_total', 0)} |"
         ),
-        f"| Estimated cost | total {cost.get('total', 0)} {cost.get('currency', '')}, avg/case {cost.get('avg', 0)} |",
+        (
+            f"| Estimated cost (by configured pricing) | total {cost.get('total', 0)} "
+            f"{cost.get('currency', '')}, avg/case {cost.get('avg', 0)} "
+            f"· pricing={pricing_label} · usage={usage_label} |"
+        ),
         (
             f"| Tool usage | calls {tools.get('total_calls', 0)}, "
             f"avg/case {tools.get('avg_calls_per_case', 0)}, error rate {_pct(float(tools.get('error_rate', 0.0)))} |"
@@ -170,13 +186,15 @@ def render_markdown(document: Mapping[str, Any]) -> str:
             f"- Status: **{policy_gate.get('status', 'unknown')}** "
             f"({policy_gate.get('passed', 0)}/{policy_gate.get('total', 0)})",
             "",
-            "| Check | Result | Actual | Expected |",
-            "| --- | --- | ---: | ---: |",
+            "| Check | Result | Actual | Expected | Reason |",
+            "| --- | --- | ---: | ---: | --- |",
         ]
         for check in policy_gate.get("checks") or []:
             result_label = "PASS" if check.get("passed") else "FAIL"
+            message = str(check.get("message") or "").replace("|", "\\|")
             lines.append(
-                f"| {check.get('name')} | {result_label} | {check.get('actual')} | {check.get('expected')} |"
+                f"| {check.get('name')} | {result_label} | {check.get('actual')} | "
+                f"{check.get('expected')} | {message} |"
             )
 
     dimension_stats = (summary.get("checks") or {}).get("by_dimension") or {}
@@ -239,11 +257,15 @@ def render_markdown(document: Mapping[str, Any]) -> str:
         failed_checks = [c for c in record.get("checks", []) if not c.get("passed")]
         for check in failed_checks:
             modules.update(check.get("suspected_modules") or [])
+        trial_failures = record.get("trial_failures") or []
         if not record.get("hard_pass"):
-            details = "; ".join(
-                f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
-                for c in failed_checks
-            )
+            if trial_failures:
+                details = "; ".join(_format_trial_failure(item) for item in trial_failures)
+            else:
+                details = "; ".join(
+                    f"{c.get('layer')}/{c.get('name')}: {c.get('message') or c.get('actual')}"
+                    for c in failed_checks
+                )
             failure_lines.append(
                 f"- `{case_id}` ({scenario}): {details or record.get('error') or 'failed'}"
             )
@@ -261,6 +283,24 @@ def render_markdown(document: Mapping[str, Any]) -> str:
 
     lines += ["", "## Failed cases", ""]
     lines.extend(failure_lines or ["- None"])
+    trial_rows = []
+    for record in results:
+        case_id = (record.get("case") or {}).get("case_id", "?")
+        for item in record.get("trial_failures") or []:
+            safe_message = str(item.get("message", "")).replace("|", "\\|")
+            trial_rows.append(
+                f"| `{case_id}` | 第 {item.get('trial', '?')} 次 | {item.get('stage', '')} | "
+                f"{item.get('check', '')} | {safe_message} |"
+            )
+    if trial_rows:
+        lines += [
+            "",
+            "## Trial failures",
+            "",
+            "| Case | Trial | Stage | Check | Reason |",
+            "| --- | ---: | --- | --- | --- |",
+            *trial_rows,
+        ]
     lines += ["", "## Soft / review candidates", ""]
     lines.extend(review_lines or ["- None"])
     lines += ["", "## Suspected modules", ""]
@@ -277,9 +317,10 @@ def _format_compare_tools(tools: Any) -> str:
         if not isinstance(call, Mapping):
             continue
         name = str(call.get("name") or "tool")
-        tool_input = str(call.get("input") or "")
         suffix = "" if call.get("ok", True) else "（失败）"
-        parts.append(f"{name}({tool_input}){suffix}" if tool_input else f"{name}{suffix}")
+        # Tool arguments can contain user data or secrets; reports show tool
+        # names and status only (the raw values remain in results.json).
+        parts.append(f"{name}{suffix}")
     return " → ".join(parts) or "无工具调用"
 
 
@@ -305,6 +346,15 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
     ]
     for warning in dataset.get("warnings") or []:
         lines.append(f"- ⚠ {warning}")
+    integrity = comparison.get("integrity") or {}
+    if integrity:
+        lines += ["", "## 完整性校验", ""]
+        integrity_warnings = integrity.get("warnings") or []
+        if integrity_warnings:
+            for warning in integrity_warnings:
+                lines.append(f"- ⚠ {warning}")
+        else:
+            lines.append("- 明细与摘要一致")
     statistics = comparison.get("statistics") or {}
     if statistics:
         ci = statistics.get("ci95") or [0.0, 0.0]
@@ -411,6 +461,9 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
                 "",
                 f"- 结果：{before_state} → {after_state}",
             ]
+            divergence = diff.get("first_divergence")
+            if isinstance(divergence, Mapping) and divergence:
+                lines.append(f"- 首个可见差异：{_format_first_divergence(divergence)}")
             if diff.get("fixed_checks"):
                 lines.append("- 修复检查：" + ", ".join(map(str, diff["fixed_checks"])))
             if diff.get("new_failed_checks"):
@@ -437,3 +490,34 @@ def render_compare(comparison: Mapping[str, Any]) -> str:
             lines.append("")
     lines.append("")
     return "\n".join(lines)
+
+
+def _format_trial_failure(item: Mapping[str, Any]) -> str:
+    trial = item.get("trial", "?")
+    stage = item.get("stage", "")
+    check = str(item.get("check") or "")
+    message = str(item.get("message") or "").strip()
+    if stage == "state" and check.startswith("final_state:"):
+        key = check.split(":", 1)[1]
+        detail = f"{check}: {message}" if message else check
+        return f"第 {trial} 次试验，最终状态 {key} 不符合预期（{detail}）"
+    prefix = f"第 {trial} 次试验，{stage}/{check}" if stage else f"第 {trial} 次试验，{check}"
+    return f"{prefix}: {message}" if message else prefix
+
+
+def _format_first_divergence(divergence: Mapping[str, Any]) -> str:
+    category = str(divergence.get("category") or "unknown")
+    step = divergence.get("step")
+    prefix = f"第 {step} 步 · " if isinstance(step, int) else ""
+    baseline = str(divergence.get("baseline") or "")
+    candidate = str(divergence.get("candidate") or "")
+    line = f"{prefix}{category} · {baseline} → {candidate}"
+    if divergence.get("changed_paths") and category not in {"tool_args", "final_state"}:
+        line += " · 路径: " + ", ".join(map(str, divergence["changed_paths"]))
+    trial = divergence.get("trial")
+    if divergence.get("evidence_scope") == "first_trial_only":
+        line += f"（证据来自第 {trial if trial is not None else 1} 次试验轨迹；仅保存首轮轨迹）"
+    reason = str(divergence.get("reason") or "").strip()
+    if reason and category == "insufficient_evidence":
+        line += f"（{reason}）"
+    return line

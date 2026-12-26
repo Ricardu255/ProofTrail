@@ -135,7 +135,9 @@ def test_retries_record_transient_and_permanent_failures(store):
     def read_trace(handle, case):
         return NormalizedTrace(trace_id=handle["trace_id"], final_output=handle["output"])
 
-    adapter = ProjectAdapter(name="flaky", call_agent=call_agent, read_trace=read_trace)
+    adapter = ProjectAdapter(
+        name="flaky", call_agent=call_agent, read_trace=read_trace, idempotent_retries=True
+    )
     engine = EvaluationEngine(adapter, store, workers=4, retries=1)
     cases = (
         [EvalCase(case_id=f"flaky-{i}") for i in range(4)]

@@ -21,6 +21,7 @@ from .policy import evaluate_policy, render_policy
 from .report import render_compare, write_run_artifacts
 from .review import render_review_stats, summarize_reviews
 from .store import ResultStore
+from .validation import format_issues, validate_comparison_documents
 from .webui import create_app
 
 
@@ -312,9 +313,31 @@ def _cmd_release(args: argparse.Namespace) -> int:
     return 0 if result["status"] == "passed" else 1
 
 
+def _read_json_file(path: Path, label: str) -> tuple[Any, str | None]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        return None, f"{label} error: cannot read JSON ({error})"
+
+
 def _cmd_compare(args: argparse.Namespace) -> int:
-    baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-    candidate = json.loads(args.candidate.read_text(encoding="utf-8"))
+    baseline, error = _read_json_file(args.baseline, "baseline file")
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    candidate, error = _read_json_file(args.candidate, "candidate file")
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    if args.require_same_dataset:
+        issues = validate_comparison_documents(baseline, candidate)
+        if issues:
+            for line in format_issues(issues):
+                print(line, file=sys.stderr)
+            return 2
+    if not isinstance(baseline, dict) or not isinstance(candidate, dict):
+        print("baseline/candidate error: result document must be a JSON object", file=sys.stderr)
+        return 2
     comparison = compare_documents(baseline, candidate)
     if args.require_same_dataset and (comparison.get("dataset") or {}).get("match") is not True:
         print(
@@ -331,21 +354,28 @@ def _cmd_compare(args: argparse.Namespace) -> int:
 
 
 def _cmd_gate(args: argparse.Namespace) -> int:
-    document = json.loads(args.results.read_text(encoding="utf-8"))
-    policy = json.loads(args.policy.read_text(encoding="utf-8"))
-    baseline = (
-        json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
-    )
+    document, error = _read_json_file(args.results, "results file")
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    policy, error = _read_json_file(args.policy, "policy file")
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    baseline: Any = None
+    if args.baseline:
+        baseline, error = _read_json_file(args.baseline, "baseline file")
+        if error:
+            print(error, file=sys.stderr)
+            return 2
     if args.require_same_dataset:
         if baseline is None:
             print("error: --require-same-dataset requires --baseline", file=sys.stderr)
             return 2
-        dataset_check = compare_documents(baseline, document).get("dataset") or {}
-        if dataset_check.get("match") is not True:
-            print(
-                "dataset mismatch: baseline and candidate do not share the same dataset_digest",
-                file=sys.stderr,
-            )
+        issues = validate_comparison_documents(baseline, document)
+        if issues:
+            for line in format_issues(issues):
+                print(line, file=sys.stderr)
             return 2
     try:
         result = evaluate_policy(document, policy, baseline)

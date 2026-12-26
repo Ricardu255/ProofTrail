@@ -412,6 +412,15 @@ class ResultStore:
             raise ValueError(f"unknown run: {run_id}")
         records = self.list_results(run_id)
         metadata_value = run.get("metadata") or {}
+        planned_case_count = metadata_value.get("case_count")
+        if type(planned_case_count) is not int or planned_case_count < 0:
+            with self.engine.connect() as conn:
+                manifest_count = conn.execute(
+                    select(func.count()).select_from(run_cases).where(
+                        run_cases.c.run_id == run_id
+                    )
+                ).scalar_one()
+            planned_case_count = int(manifest_count) if manifest_count else None
         hard_failures = sum(1 for record in records if not record.get("hard_pass"))
         soft_warnings = sum(int(record.get("soft_warning_count", 0)) for record in records)
         run_info = {
@@ -421,6 +430,7 @@ class ResultStore:
             "source": run["source"],
             "status": run["status"],
             "case_count": len(records),
+            "planned_case_count": planned_case_count,
             "hard_failures": hard_failures,
             "soft_warnings": soft_warnings,
             "workers": metadata_value.get("workers"),
@@ -432,9 +442,10 @@ class ResultStore:
             "started_at": run["started_at"],
             "finished_at": run["finished_at"],
         }
+        effective_pricing = pricing if pricing is not None else metadata_value.get("pricing")
         document: dict[str, Any] = {
             "run": run_info,
-            "summary": summarize_records(records, pricing),
+            "summary": summarize_records(records, effective_pricing),
             "results": records,
         }
         document.update(

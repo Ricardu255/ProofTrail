@@ -14,6 +14,10 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from .models import tokens_recorded
+from .trace_diff import first_divergence
+from .validation import collect_document_issues
+
 DEFAULT_PRICING = {"input_per_1m": 0.0, "output_per_1m": 0.0, "currency": "USD"}
 
 
@@ -111,13 +115,14 @@ def mcnemar_exact_p(regressions: int, improvements: int) -> float:
     return round(min(1.0, 2 * tail), 6)
 
 
-def latency_stats(values: Sequence[float]) -> dict[str, float]:
+def latency_stats(values: Sequence[float]) -> dict[str, Any]:
     if not values:
-        return {"mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0}
+        return {"mean_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0, "samples": 0}
     return {
         "mean_ms": round(sum(values) / len(values), 2),
         "p50_ms": percentile(values, 0.50),
         "p95_ms": percentile(values, 0.95),
+        "samples": len(values),
     }
 
 
@@ -160,24 +165,37 @@ def _event_tokens(event: Mapping[str, Any]) -> tuple[int, int]:
 
 
 def _record_trials(record: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """Per-trial metrics, falling back to the primary trace for legacy records."""
+    """Per-trial metrics, falling back to the primary trace for legacy records.
+
+    A record without a trace (for example an execution error) and without
+    ``trial_metrics`` produced no observed trial; returning a synthetic zero row
+    would turn missing measurements into measured zeros.
+    """
     trials = record.get("trial_metrics")
     if isinstance(trials, list) and trials:
         return [trial for trial in trials if isinstance(trial, Mapping)]
-    trace = record.get("trace") or {}
+    trace = record.get("trace")
+    if not isinstance(trace, Mapping) or not trace:
+        return []
     events = trace.get("events", [])
+    if not isinstance(events, list):
+        events = []
     prompt_tokens = 0
     completion_tokens = 0
     for event in events:
-        prompt, completion = _event_tokens(event)
-        prompt_tokens += prompt
-        completion_tokens += completion
+        if isinstance(event, Mapping):
+            prompt, completion = _event_tokens(event)
+            prompt_tokens += prompt
+            completion_tokens += completion
     return [
         {
             "tokens_input": prompt_tokens,
             "tokens_output": completion_tokens,
-            "event_latency_ms": sum(float(e.get("duration_ms", 0.0)) for e in events),
-            "wall_ms": float(record.get("wall_ms", 0.0)),
+            "tokens_known": tokens_recorded(events),
+            "event_latency_ms": sum(
+                float(e.get("duration_ms", 0.0) or 0.0) for e in events if isinstance(e, Mapping)
+            ),
+            "wall_ms": float(record.get("wall_ms", 0.0) or 0.0),
         }
     ]
 
@@ -263,8 +281,22 @@ def summarize_records(
 ) -> dict[str, Any]:
     """Compute the full metric summary for a run's case result records."""
     price: dict[str, Any] = dict(DEFAULT_PRICING)
+    pricing_configured = False
+    if pricing is not None and not isinstance(pricing, Mapping):
+        raise ValueError("pricing must be a JSON object")
     if pricing:
-        price.update(pricing)
+        for key in ("input_per_1m", "output_per_1m"):
+            if key in pricing:
+                price[key] = _pricing_number(pricing[key], f"pricing.{key}")
+                pricing_configured = True
+        if "currency" in pricing:
+            currency = pricing["currency"]
+            if not isinstance(currency, str) or not currency.strip():
+                raise ValueError("pricing.currency must be a non-empty string")
+            price["currency"] = currency
+        for key, value in pricing.items():
+            if key not in price:
+                price[key] = value
 
     total = len(records)
     hard_passes = sum(1 for record in records if record.get("hard_pass"))
@@ -315,12 +347,25 @@ def summarize_records(
     f1_recall_sum = 0.0
     f1_sum = 0.0
     aggregate_events = 0
+    latency_covered_cases = 0
+    token_covered_cases = 0
+    total_trials = 0
 
     for record in records:
-        trace = record.get("trace") or {}
+        trace = record.get("trace")
+        if not isinstance(trace, Mapping):
+            trace = {}
         events = trace.get("events", [])
+        if not isinstance(events, list):
+            events = []
         aggregate_events += len(events)
-        for trial in _record_trials(record):
+        trials = _record_trials(record)
+        total_trials += len(trials)
+        if trials:
+            latency_covered_cases += 1
+        if trials and all(trial.get("tokens_known") is True for trial in trials):
+            token_covered_cases += 1
+        for trial in trials:
             event_latencies.append(float(trial.get("event_latency_ms", 0.0) or 0.0))
             wall_latencies.append(float(trial.get("wall_ms", 0.0) or 0.0))
             input_tokens += int(trial.get("tokens_input", 0) or 0)
@@ -364,6 +409,7 @@ def summarize_records(
     input_price = float(price.get("input_per_1m", 0.0))
     output_price = float(price.get("output_per_1m", 0.0))
     cost_total = (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+    usage_known = total > 0 and total_trials > 0 and token_covered_cases == total
 
     # Trial reliability and semantic advisory scores.
     multi_trial = [outcomes for outcomes in trial_outcomes if len(outcomes) > 1]
@@ -421,22 +467,39 @@ def summarize_records(
             "by_check": {key: _aggregate(values) for key, values in sorted(by_check.items())},
         },
         "latency": {
-            "agent": latency_stats(event_latencies),
-            "wall": latency_stats(wall_latencies),
+            "agent": {
+                **latency_stats(event_latencies),
+                "covered_cases": latency_covered_cases,
+                "total_cases": total,
+            },
+            "wall": {
+                **latency_stats(wall_latencies),
+                "covered_cases": latency_covered_cases,
+                "total_cases": total,
+            },
         },
         "tokens": {
             "input": input_tokens,
             "output": output_tokens,
             "total": tokens_total,
             "avg_total": round(tokens_total / total, 2) if total else 0.0,
+            "usage_known": usage_known,
+            "covered_cases": token_covered_cases,
+            "total_cases": total,
         },
         "cost": {
             "total": round(cost_total, 6),
             "avg": round(cost_total / total, 6) if total else 0.0,
             "currency": str(price.get("currency", "USD")),
+            "estimated": True,
+            "pricing_configured": pricing_configured,
+            "pricing_source": "configured" if pricing_configured else "unconfigured",
+            "usage_known": usage_known,
+            "usage_cases": token_covered_cases,
         },
         "tools": {
             "total_calls": total_tool_calls,
+            "failed_calls": failed_tool_calls,
             "avg_calls_per_case": round(total_tool_calls / total, 3) if total else 0.0,
             "error_rate": round(failed_tool_calls / total_tool_calls, 4) if total_tool_calls else 0.0,
             "sequence_match": {
@@ -453,7 +516,7 @@ def summarize_records(
         },
         "reliability": {
             "max_trials": max_trials,
-            "trials_total": sum(len(_record_trials(record)) for record in records),
+            "trials_total": total_trials,
             "trial_agreement_rate": agreement,
             "output_consistency": (
                 _aggregate(consistency_entries) if consistency_entries else None
@@ -465,6 +528,15 @@ def summarize_records(
             scenario: _scenario_summary(items) for scenario, items in sorted(scenarios.items())
         },
     }
+
+
+def _pricing_number(value: Any, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{path} must be a non-negative number")
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{path} must be a non-negative finite number")
+    return number
 
 
 def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -488,6 +560,28 @@ def _scenario_summary(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _index_results(
+    records: Sequence[Any],
+) -> tuple[dict[str, Mapping[str, Any]], list[str]]:
+    """Index records by case_id, keeping the first duplicate and reporting the rest."""
+    indexed: dict[str, Mapping[str, Any]] = {}
+    duplicates: list[str] = []
+    for record in records:
+        if not isinstance(record, Mapping):
+            continue
+        case = record.get("case")
+        if not isinstance(case, Mapping):
+            continue
+        case_id = case.get("case_id")
+        if not isinstance(case_id, str) or not case_id:
+            continue
+        if case_id in indexed:
+            duplicates.append(case_id)
+            continue
+        indexed[case_id] = record
+    return indexed, duplicates
+
+
 def compare_documents(
     baseline: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -509,8 +603,21 @@ def compare_documents(
         dataset_match = None
         dataset_warnings = ["缺少 dataset_digest，无法确认基线与候选使用同一数据集"]
 
-    base_cases = {r["case"]["case_id"]: r for r in base_results}
-    cand_cases = {r["case"]["case_id"]: r for r in cand_results}
+    base_cases, base_duplicates = _index_results(base_results)
+    cand_cases, cand_duplicates = _index_results(cand_results)
+    base_issues, _ = collect_document_issues(baseline, "baseline")
+    cand_issues, _ = collect_document_issues(candidate, "candidate")
+    integrity_warnings = [
+        f"{issue['side']}: {issue['message']}"
+        for issue in base_issues + cand_issues
+        if issue["code"] != "duplicate_case_id"
+    ]
+    for side, duplicates in (("baseline", base_duplicates), ("candidate", cand_duplicates)):
+        if duplicates:
+            integrity_warnings.append(
+                f"{side}: duplicate case_id(s) ignored after first occurrence: "
+                + ", ".join(sorted(set(duplicates)))
+            )
 
     regressions: list[str] = []
     improvements: list[str] = []
@@ -727,20 +834,26 @@ def compare_documents(
     common_cases = sorted(set(base_cases) & set(cand_cases))
     case_diffs: list[dict[str, Any]] = []
     for case_id in common_cases:
-        before = base_cases[case_id]
-        after = cand_cases[case_id]
-        before_pass = bool(before.get("hard_pass"))
-        after_pass = bool(after.get("hard_pass"))
-        before_output = _record_output(before)
-        after_output = _record_output(after)
-        before_tools = _record_tools(before)
-        after_tools = _record_tools(after)
+        before_record = base_cases[case_id]
+        after_record = cand_cases[case_id]
+        before_pass = bool(before_record.get("hard_pass"))
+        after_pass = bool(after_record.get("hard_pass"))
+        before_output = _record_output(before_record)
+        after_output = _record_output(after_record)
+        before_tools = _record_tools(before_record)
+        after_tools = _record_tools(after_record)
         output_changed = before_output != after_output
         tools_changed = before_tools != after_tools
-        if before_pass == after_pass and not output_changed and not tools_changed:
+        state_changed = before_record.get("state") != after_record.get("state")
+        if (
+            before_pass == after_pass
+            and not output_changed
+            and not tools_changed
+            and not state_changed
+        ):
             continue
-        before_failed = _failed(before)
-        after_failed = _failed(after)
+        before_failed = _failed(before_record)
+        after_failed = _failed(after_record)
         output_diff: list[str] = []
         if output_changed:
             output_diff = list(
@@ -770,6 +883,8 @@ def compare_documents(
                 "baseline_tools": before_tools,
                 "candidate_tools": after_tools,
                 "tools_changed": tools_changed,
+                "state_changed": state_changed,
+                "first_divergence": first_divergence(before_record, after_record),
                 "new_failed_checks": sorted(set(after_failed) - set(before_failed)),
                 "fixed_checks": sorted(set(before_failed) - set(after_failed)),
             }
@@ -853,6 +968,10 @@ def compare_documents(
             "candidate_digest": cand_digest,
             "match": dataset_match,
             "warnings": dataset_warnings,
+        },
+        "integrity": {
+            "status": "warnings" if integrity_warnings else "ok",
+            "warnings": integrity_warnings,
         },
         "reasons": {
             "improved": improved_reasons,

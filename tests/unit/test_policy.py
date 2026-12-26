@@ -10,9 +10,23 @@ def _doc(**overrides: Any) -> dict[str, Any]:
         "cases": 10,
         "task_success_rate": 1.0,
         "soft_warning_total": 0,
-        "latency": {"agent": {"p95_ms": 100.0}},
-        "cost": {"avg": 0.0},
-        "tools": {"error_rate": 0.0},
+        "latency": {
+            "agent": {
+                "p95_ms": 100.0,
+                "samples": 10,
+                "covered_cases": 10,
+                "total_cases": 10,
+            }
+        },
+        "tokens": {"usage_known": True, "covered_cases": 10, "total_cases": 10},
+        "cost": {
+            "avg": 0.0,
+            "pricing_configured": True,
+            "pricing_source": "configured",
+            "usage_known": True,
+            "usage_cases": 10,
+        },
+        "tools": {"total_calls": 5, "error_rate": 0.0},
         "scenarios": {
             "normal": {"cases": 6, "pass_rate": 1.0},
             "security": {"cases": 2, "pass_rate": 1.0},
