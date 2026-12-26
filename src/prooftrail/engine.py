@@ -362,6 +362,10 @@ class EvaluationEngine:
             self.store.save_cases(run_id, updated)
             records = self.store.list_results(run_id)
 
+        # Futures may finish in any order. Keep the returned report in suite order.
+        case_order = {case.case_id: index for index, case in enumerate(cases)}
+        records.sort(key=lambda record: case_order[record["case"]["case_id"]])
+
         hard_failures = sum(1 for record in records if not record.get("hard_pass"))
         soft_warnings = sum(int(record.get("soft_warning_count", 0)) for record in records)
         status = "failed" if hard_failures else "passed"

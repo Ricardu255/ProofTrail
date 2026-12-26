@@ -54,6 +54,25 @@ def test_smoke_example_runs_end_to_end(store):
     assert doc["run"]["dataset_digest"] == manifest_digest(case_manifest(cases))
 
 
+def test_suite_returns_input_order_when_results_are_saved_out_of_order(store, monkeypatch):
+    # Both futures can be done before wait() returns, even with one worker.
+    def reverse_batch(futures, *, return_when):
+        batch = list(futures)
+        for future in batch:
+            future.result()
+        return list(reversed(batch)), set()
+
+    monkeypatch.setattr("prooftrail.engine.wait", reverse_batch)
+    cases = [EvalCase(case_id=key) for key in ("z", "a", "m")]
+    adapter = ProjectAdapter(
+        name="order",
+        call_agent=lambda case, ctx: case.case_id,
+        read_trace=lambda handle, case: NormalizedTrace(trace_id=handle, final_output=handle),
+    )
+    doc = EvaluationEngine(adapter, store, workers=1).run_suite(cases, suite="s")
+    assert [row["case"]["case_id"] for row in doc["results"]] == ["z", "a", "m"]
+
+
 def test_extra_checks_hook_appends_custom_checks(store):
     from prooftrail import CheckResult
 

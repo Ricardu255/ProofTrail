@@ -453,24 +453,39 @@ def test_two_trials_have_independent_budgets_and_distinct_context(tmp_path):
     assert record["trial_metrics"][0]["tokens_known"] is False
 
 
-def test_timeout_budget_is_shared_across_stages_within_one_attempt(tmp_path):
+def test_timeout_budget_is_shared_across_stages_within_one_attempt(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from prooftrail import engine
+
+    # Measure the waits requested by the engine, independent of DB and CI latency.
+    clock = Mock(wraps=time)
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(engine, "time", clock)
+    waits = []
+    receive = engine._StageWorker.receive
+
+    def receive_stage(worker, timeout):
+        waits.append(timeout)
+        if len(waits) == 2:
+            return None  # simulate a read that exhausts its remaining budget
+        return receive(worker, timeout)
+
+    monkeypatch.setattr(engine._StageWorker, "receive", receive_stage)
+
     def call_agent(case, context):
-        time.sleep(0.4)
+        clock.monotonic.return_value = 4.0
         return {"handle": "h"}
 
     def read_trace(handle, case):
-        time.sleep(0.4)
         return NormalizedTrace(trace_id="t", final_output="ok")
 
     adapter = ProjectAdapter(name="slow-stages", call_agent=call_agent, read_trace=read_trace)
-    started = time.monotonic()
     with ResultStore(tmp_path / "eval.db") as store:
-        doc = EvaluationEngine(adapter, store, retries=0, timeout_seconds=0.6).run_suite(
+        doc = EvaluationEngine(adapter, store, retries=0, timeout_seconds=6).run_suite(
             [_case()], suite="s"
         )
-    elapsed = time.monotonic() - started
     record = doc["results"][0]
+    assert waits == [6.0, 2.0]
     assert record["hard_pass"] is False
-    assert "timeout" in (record["error"] or "").lower()
-    # If every stage received a fresh 0.6s budget the case would pass at ~0.8s.
-    assert elapsed < 0.75
+    assert "read_trace timeout" in record["error"]
