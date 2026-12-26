@@ -1,38 +1,40 @@
 import os
+from uuid import uuid4
 
 import pytest
+from sqlalchemy import delete
+from sqlalchemy.engine import make_url
 
-from prooftrail.store import ResultStore
+from prooftrail.store import ResultStore, case_results, reviews, runs
 
 POSTGRES_URL = os.environ.get("PROOFTRAIL_TEST_DATABASE_URL")
 
 
 @pytest.mark.skipif(not POSTGRES_URL, reason="PROOFTRAIL_TEST_DATABASE_URL not set")
 def test_postgres_store_roundtrip():
-    store = ResultStore(url=POSTGRES_URL)
-    try:
-        run_id = "pg-integration-test"
+    assert make_url(POSTGRES_URL).get_backend_name() == "postgresql"
+    run_id = f"pg-integration-{uuid4().hex}"
+    initial = {"case": {"case_id": "c1"}, "hard_pass": False, "soft_warning_count": 1}
+    updated = {**initial, "hard_pass": True, "soft_warning_count": 0}
+
+    with ResultStore(url=POSTGRES_URL) as store:
+        store.start_run(run_id, "adapter", "suite", "online", {"case_count": 1})
         try:
-            store.start_run(run_id, "adapter", "suite", "online", {"case_count": 1})
-        except ValueError:
-            # Re-use an existing database by cleaning up any previous test run.
-            from sqlalchemy import delete
+            store.save_cases(run_id, [initial])
+            store.save_review(run_id, "c1", "needs_followup", "check again")
+            assert store.get_case_result(run_id, "c1") == initial
+            assert store.get_review(run_id, "c1")["decision"] == "needs_followup"
 
-            from prooftrail.store import case_results, reviews, run_cases, runs
+            store.save_cases(run_id, [updated])
+            review = store.save_review(run_id, "c1", "confirmed_good", "复核通过")
+            store.finish_run(run_id, "passed")
 
+            # Read committed changes through a separate connection pool.
+            with ResultStore(url=POSTGRES_URL) as reader:
+                assert reader.get_run(run_id)["status"] == "passed"
+                assert reader.list_results(run_id) == [updated]
+                assert reader.list_reviews(run_id) == [review]
+        finally:
             with store.engine.begin() as conn:
-                for table in (case_results, run_cases, reviews):
+                for table in (reviews, case_results, runs):
                     conn.execute(delete(table).where(table.c.run_id == run_id))
-                conn.execute(delete(runs).where(runs.c.run_id == run_id))
-            store.start_run(run_id, "adapter", "suite", "online", {"case_count": 1})
-        store.save_cases(
-            run_id,
-            [{"case": {"case_id": "c1"}, "hard_pass": True, "soft_warning_count": 0}],
-        )
-        store.finish_run(run_id, "passed")
-        assert store.get_run(run_id)["status"] == "passed"
-        assert len(store.list_results(run_id)) == 1
-        store.save_review(run_id, "c1", "confirmed_good", "ok")
-        assert store.get_review(run_id, "c1")["decision"] == "confirmed_good"
-    finally:
-        store.close()
