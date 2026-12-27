@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -393,13 +394,21 @@ def check_version_compare() -> tuple[bool, dict[str, Any]]:
 
 
 def check_pytest() -> tuple[bool, dict[str, Any]]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT / "src"), env.get("PYTHONPATH")]))
+    env["PYTHONUTF8"] = "1"
     with tempfile.TemporaryDirectory() as basetemp:
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "--basetemp", basetemp],
+            [sys.executable, "-m", "pytest", "-ra", "--tb=short", "--basetemp", basetemp],
             cwd=ROOT,
+            env=env,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
+    if proc.returncode:
+        print(proc.stdout, file=sys.stderr)
+        print(proc.stderr, file=sys.stderr)
     tail = (proc.stdout.strip().splitlines() or [""])[-1]
     return proc.returncode == 0, {
         "returncode": proc.returncode,
@@ -411,6 +420,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Generate reproducible mechanism evidence")
     parser.add_argument("--output", type=Path, default=ROOT / "evidence" / "verified-results.json")
     args = parser.parse_args()
+    # All probes should use their own temporary stores, including the pytest child.
+    os.environ.pop("PROOFTRAIL_DATABASE_URL", None)
 
     checks = [
         ("smoke_suite", check_smoke_suite),

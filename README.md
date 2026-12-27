@@ -584,9 +584,9 @@ mypy src                       # 类型检查
 python scripts/verify_evidence.py --output evidence/verified-results.json
 ```
 
-CI（`.github/workflows/ci.yml`）在 Ubuntu / Windows × Python 3.11 / 3.12 上执行 lint、类型检查、测试，并上传可复现证据 JSON。
+CI（`.github/workflows/ci.yml`）在 Ubuntu / Windows × Python 3.11 / 3.12 上执行 lint 和类型检查。每个环境通过 `verify_evidence.py` 运行一次完整 pytest，覆盖阻塞线程、进程退出、事务回滚、门禁边界和退款故障注入。测试失败时可在任务日志查看失败断言。随后回放 100 道离线题并连续恢复 10 轮，核对逐题结果和调用次数，上传验收 JSON 与 `resume-profile.json`。
 
-独立的 Ubuntu 任务使用临时 PostgreSQL 16 验证同一用例的结果和复核记录更新后，能从新连接读回且没有重复记录。本地复现时安装 `.[dev,postgres]`，将 `PROOFTRAIL_TEST_DATABASE_URL` 指向专用测试库，然后运行 `python -m pytest -v tests/integration/test_postgres_store.py`。未配置该变量时仅跳过这项测试。
+独立的 Ubuntu 任务使用临时 PostgreSQL 16 验证结果与复核记录更新、批次内约束异常导致的整批回滚，以及换连接后恢复时只调用未完成用例。本地复现时安装 `.[dev,postgres]`，将 `PROOFTRAIL_TEST_DATABASE_URL` 指向专用测试库，然后运行 `python -m pytest -v tests/integration/test_postgres_store.py`。未配置该变量时本地跳过这两项测试。
 
 ## License
 
