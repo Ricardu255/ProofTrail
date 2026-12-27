@@ -131,13 +131,32 @@ class _StageWorker:
     are delivered to a queue nobody reads anymore.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, slots: threading.BoundedSemaphore, timeout: float) -> None:
         self._requests: queue.Queue[Any] = queue.Queue()
         self._responses: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        self._slots = slots
+        if not slots.acquire(timeout=timeout or None):
+            raise _CollectionError(
+                "worker",
+                "worker capacity exhausted; agent not called",
+                error_type="TimeoutError",
+                reason="worker capacity exhausted; agent not called",
+            )
+        try:
+            self._thread.start()
+        except BaseException:
+            slots.release()
+            raise
 
     def _run(self) -> None:
+        try:
+            self._serve()
+        finally:
+            # Only the worker knows when a timed-out adapter has actually returned.
+            self._slots.release()
+
+    def _serve(self) -> None:
         while True:
             fn = self._requests.get()
             if fn is None:
@@ -197,6 +216,9 @@ class EvaluationEngine:
         self.requested_workers = workers
         self.workers = min(workers, adapter.max_concurrency or workers)
         self.max_in_flight = self.workers * 2
+        # Include abandoned attempts and respect the adapter's concurrency limit.
+        capacity = min(self.max_in_flight, adapter.max_concurrency or self.max_in_flight)
+        self._worker_slots = threading.BoundedSemaphore(capacity)
         self.retries = retries
         self.timeout_seconds = timeout_seconds
         self.run_identity = run_identity
@@ -664,7 +686,7 @@ class EvaluationEngine:
         self, case: EvalCase, run_id: str, source: str, trial_index: int = 1
     ) -> tuple[NormalizedTrace, Any]:
         need_state = case.metadata.get("final_state") is not None
-        workers: list[_StageWorker] = [_StageWorker()]
+        workers: list[_StageWorker] = []
         try:
             return self._collect_trace_loop(
                 workers,
@@ -687,7 +709,6 @@ class EvaluationEngine:
         trial_index: int,
         need_state: bool,
     ) -> tuple[NormalizedTrace, Any]:
-        worker = workers[-1]
         retries_used = 0
         call_attempt = 0
         have_handle = False
@@ -697,6 +718,8 @@ class EvaluationEngine:
         trace: NormalizedTrace | None = None
         state: Any = None
         deadline = self._fresh_deadline()
+        worker = _StageWorker(self._worker_slots, self.timeout_seconds)
+        workers.append(worker)
         stage = "call_agent"
 
         while True:
@@ -753,8 +776,8 @@ class EvaluationEngine:
                     trace = None
                     state = None
                     deadline = self._fresh_deadline()
-                    worker.stop()
-                    worker = _StageWorker()
+                    workers.pop().stop()
+                    worker = _StageWorker(self._worker_slots, self.timeout_seconds)
                     workers.append(worker)
                     continue
                 if stage == "call_agent" and not self.adapter.idempotent_retries:
