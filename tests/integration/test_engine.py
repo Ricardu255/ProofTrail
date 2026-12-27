@@ -195,6 +195,26 @@ def test_case_timeout_is_reported_as_failed_case(store):
     assert "timeout" in (by_id["slow"]["error"] or "")
 
 
+def test_resume_rejects_partial_manifest_before_reusing_a_changed_case(store):
+    from prooftrail.store import run_cases
+
+    calls = []
+    adapter = ProjectAdapter(
+        name="manifest",
+        call_agent=lambda case, context: calls.append(case.case_id),
+        read_trace=lambda handle, case: NormalizedTrace(case.case_id, "ok"),
+    )
+    engine = EvaluationEngine(adapter, store, run_identity="v1")
+    cases = [EvalCase("a"), EvalCase("b")]
+    engine.run_suite(cases, "s", run_id="first")
+    with store.engine.begin() as connection:
+        connection.execute(run_cases.delete().where(run_cases.c.case_id == "b"))
+    with pytest.raises(ValueError, match="stored.*manifest"):
+        engine.run_suite([cases[0], EvalCase("b", input="changed")], "s", run_id="first", resume=True)
+    assert calls == ["a", "b"]
+    assert store.get_run("first")["status"] == "passed"
+
+
 def test_resume_reuses_completed_cases_and_validates_identity(store):
     calls = defaultdict(int)
     lock = threading.Lock()

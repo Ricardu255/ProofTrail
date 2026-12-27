@@ -34,6 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
+from .datasets import manifest_digest
 from .locking import exclusive_file_lock
 from .metrics import summarize_records
 
@@ -253,6 +254,9 @@ class ResultStore:
                     ).scalar_one()
                     if not stored and saved_count:
                         raise ValueError("cannot safely resume a legacy run without case identities")
+                    digest = previous_metadata.get("dataset_digest")
+                    if digest is not None and digest != manifest_digest(stored):
+                        raise ValueError("stored case manifest does not match the original dataset digest")
                     missing = sorted(set(stored) - set(case_manifest))
                     changed = sorted(
                         case_id
