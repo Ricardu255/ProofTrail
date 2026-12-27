@@ -929,6 +929,42 @@ def _index_results(
     return indexed, duplicates
 
 
+def completion_evidence_error(document: Mapping[str, Any]) -> str | None:
+    """Check declared run completeness without requiring a full legacy manifest."""
+    run = document.get("run", {})
+    if not isinstance(run, Mapping):
+        return "run must be an object"
+    statuses = [obj["status"] for obj in (document, run) if "status" in obj]
+    if any(status not in ("passed", "failed") for status in statuses):
+        return "run has not completed"
+    if len(set(statuses)) > 1:
+        return "status contradicts run.status"
+    planned = run.get("planned_case_count")
+    if planned is None:
+        return None  # Historical summaries may lack both the plan and individual results.
+    rows = document.get("results")
+    if type(planned) is not int or planned <= 0 or not isinstance(rows, list) or len(rows) != planned:
+        return "results must cover the planned number of cases"
+    indexed, duplicates = _index_results(rows)
+    if duplicates or len(indexed) != planned or not all(key.strip() for key in indexed):
+        return "planned cases require unique, non-empty result IDs"
+    outcomes = [row.get("hard_pass") for row in rows]
+    if not all(isinstance(value, bool) for value in outcomes):
+        return "planned cases require boolean hard_pass outcomes"
+    summary = document.get("summary")
+    if not isinstance(summary, Mapping) or summary.get("cases") != planned:
+        return "summary.cases does not match the plan"
+    passed = outcomes.count(True)
+    if statuses and (statuses[0] == "passed") != (passed == planned):
+        return "run status does not match results"
+    if "hard_passes" in summary and summary["hard_passes"] != passed:
+        return "summary.hard_passes does not match results"
+    rate = passed / planned
+    if "task_success_rate" in summary and summary["task_success_rate"] not in (rate, round(rate, 4)):
+        return "summary.task_success_rate does not match results"
+    return None
+
+
 def regression_evidence_error(
     baseline: Mapping[str, Any], candidate: Mapping[str, Any]
 ) -> str | None:

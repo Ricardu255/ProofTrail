@@ -9,6 +9,7 @@ from typing import Any
 
 from .metrics import (
     compare_documents,
+    completion_evidence_error,
     cost_evidence,
     latency_evidence,
     metric_int,
@@ -121,6 +122,14 @@ def evaluate_policy(
         rate = metric_ratio(stats[field], f"{path}.{field}")
         rate = _counted_rate(stats, rate, "hard_passes", "cases", path)
         add(name, rate >= threshold, rate, expected)
+
+    reports = {"candidate": document}
+    if "regression" in policy and baseline is not None:
+        reports["baseline"] = baseline
+    for side, report in reports.items():
+        issue = completion_evidence_error(report)
+        if issue:
+            add_missing(f"{side}:completeness", "complete run", "incomplete_run", issue)
 
     if "min_cases" in policy:
         minimum = _non_negative_int(policy["min_cases"], "min_cases")
