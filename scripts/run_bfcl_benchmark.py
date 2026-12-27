@@ -23,7 +23,7 @@ if str(ROOT / "src") not in sys.path:
 
 from prooftrail import EvaluationEngine, ResultStore, load_cases  # noqa: E402
 from prooftrail.adapters.anthropic_sdk import build_anthropic_adapter  # noqa: E402
-from prooftrail.bfcl import bfcl_check  # noqa: E402
+from prooftrail.bfcl import bfcl_check, validate_bfcl_case  # noqa: E402
 from prooftrail.metrics import compare_documents  # noqa: E402
 from prooftrail.report import render_compare  # noqa: E402
 
@@ -97,6 +97,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=16000)
     args = parser.parse_args(argv)
 
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be positive")
+    variants = [item.strip() for item in args.variants.split(",")]
+    if not all(variants) or len(set(variants)) != len(variants):
+        parser.error("--variants requires distinct, non-empty prompt variants")
+    unknown = [item for item in variants if item not in PROMPT_VARIANTS]
+    if unknown:
+        parser.error(f"unknown variants: {unknown}")
+    try:
+        cases = load_cases(args.cases, "bfcl")[: args.limit]
+        for case in cases:
+            validate_bfcl_case(case)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
     config, model, base_url, token, token_env = _resolve_provider(
         args.provider, args.model, args.base_url
     )
@@ -112,14 +127,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         auth_kwargs = {"auth_token": token, "api_key": None}
     else:
         auth_kwargs = {"api_key": token, "auth_token": None}
-
-    cases = load_cases(args.cases, "bfcl")
-    if args.limit is not None:
-        cases = cases[: args.limit]
-    variants = [item.strip() for item in args.variants.split(",") if item.strip()]
-    unknown = [item for item in variants if item not in PROMPT_VARIANTS]
-    if unknown:
-        raise SystemExit(f"unknown variants: {unknown}")
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     documents: dict[str, dict[str, Any]] = {}

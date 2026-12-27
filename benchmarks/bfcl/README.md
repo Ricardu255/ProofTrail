@@ -4,6 +4,10 @@
 （`ShishirPatil/gorilla` 仓库 `berkeley-function-call-leaderboard/bfcl_eval/data`），用于验证
 ProofTrail 在真实模型、真实函数 Schema 和真实工具调用题目上的端到端执行与版本对比链路。
 
+构建数据集时，所选题目的 ID 和答案文件中的 ID 各自必须非空且唯一。每题至少要有一条有效参考调用，缺少答案时停止构建，保留已有输出。离线构建请同时指定 `--tasks-file` 和 `--answers-file`，指定的文件不存在时会报错。
+
+运行脚本会在读取模型配置之前校验所选用例的参考调用。用例有误时，可按报错中的题号检查 `expected.bfcl_ground_truth`。`--limit` 必须为正整数，`--variants` 中的提示词版本不能留空或重复。
+
 - 任务：单轮函数调用，模型需从提供的工具中选出正确函数并给出参数（AST/参数判定）
 - 用例文件：`benchmarks/bfcl/cases_100.jsonl`（每行包含函数 Schema、问题与多个可接受 ground truth）
 - 判分器：`prooftrail.bfcl.bfcl_check`

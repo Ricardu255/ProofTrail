@@ -86,15 +86,34 @@ def _convert_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def validate_bfcl_case(case: EvalCase) -> None:
+    """Single-turn tool tasks require at least one well-formed reference call."""
+    answers = case.expected.get("bfcl_ground_truth")
+    if not isinstance(answers, list) or not answers:
+        raise ValueError(f"{case.case_id}: missing or empty bfcl_ground_truth")
+    for answer in answers:
+        if not isinstance(answer, Mapping) or not answer or any(
+            not isinstance(name, str) or not name.strip() or not isinstance(params, Mapping)
+            for name, params in answer.items()
+        ):
+            raise ValueError(f"{case.case_id}: invalid bfcl_ground_truth function or arguments")
+
+
 def build_bfcl_cases(
     tasks: Sequence[Mapping[str, Any]],
     answers: Mapping[str, Any],
     limit: int = 100,
 ) -> list[EvalCase]:
     """Convert BFCL raw tasks/answers into ProofTrail EvalCases."""
+    if limit < 1:
+        raise ValueError("BFCL limit must be positive")
     cases: list[EvalCase] = []
+    seen: set[str] = set()
     for task in tasks[:limit]:
         source_id = str(task.get("id") or "")
+        if not source_id.strip() or source_id in seen:
+            raise ValueError(f"missing or duplicate BFCL task id: {source_id!r}")
+        seen.add(source_id)
         functions = task.get("function") or []
         tools, name_map = build_anthropic_tools(functions)
         question_turns = task.get("question") or []
@@ -111,30 +130,29 @@ def build_bfcl_cases(
             elif isinstance(turn, str):
                 parts.append(turn)
         user_text = "\n".join(part for part in parts if part)
-        cases.append(
-            EvalCase.from_dict(
-                {
-                    "id": f"bfcl-{source_id}",
-                    "scenario": "single_tool",
-                    "input": user_text,
-                    "expected": {"bfcl_ground_truth": answers.get(source_id, [])},
-                    "metadata": {
-                        "source_id": source_id,
-                        "anthropic_tools": tools,
-                        "bfcl_function_map": name_map,
-                    },
+        case = EvalCase.from_dict(
+            {
+                "id": f"bfcl-{source_id}",
+                "scenario": "single_tool",
+                "input": user_text,
+                "expected": {"bfcl_ground_truth": answers.get(source_id, [])},
+                "metadata": {
+                    "source_id": source_id,
+                    "anthropic_tools": tools,
+                    "bfcl_function_map": name_map,
                 },
-                suite="bfcl",
-            )
+            },
+            suite="bfcl",
         )
+        validate_bfcl_case(case)
+        cases.append(case)
     return cases
 
 
 def bfcl_check(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]:
     """Hard outcome check: observed tool call(s) match any BFCL ground truth."""
-    ground_truth = case.expected.get("bfcl_ground_truth")
-    if not isinstance(ground_truth, list) or not ground_truth:
-        return []
+    validate_bfcl_case(case)
+    ground_truth = case.expected["bfcl_ground_truth"]
     name_map = case.metadata.get("bfcl_function_map") or {}
     actual_calls: list[dict[str, Any]] = []
     for event in trace.tool_calls():

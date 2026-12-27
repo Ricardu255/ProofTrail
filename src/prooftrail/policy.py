@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import Any
 
 from .metrics import (
@@ -29,6 +30,28 @@ _TOP_LEVEL_KEYS = {
 }
 _SCENARIO_KEYS = {"min_cases", "min_pass_rate"}
 _REGRESSION_KEYS = {"max_success_drop", "allow_case_regressions"}
+
+
+def _counted_rate(
+    stats: Mapping[str, Any], rate: float, numerator: str, denominator: str, path: str
+) -> float:
+    """Keep legacy summaries usable, but never gate on display rounding when counts exist."""
+    if numerator not in stats or denominator not in stats:
+        return rate
+    count = metric_int(stats[numerator], f"{path}.{numerator}")
+    total = metric_int(stats[denominator], f"{path}.{denominator}")
+    if count > total:
+        raise ValueError(f"{path}.{numerator} exceeds {denominator}")
+    exact = count / total if total else 0.0
+    if rate not in (exact, round(exact, 4)):
+        raise ValueError(f"{path}.{numerator} and {denominator} disagree with the reported rate")
+    return exact
+
+
+def _outcome_rate(document: Mapping[str, Any]) -> Fraction:
+    # regression_evidence_error has validated the non-empty list and boolean outcomes.
+    rows = document["results"]
+    return Fraction(sum(row["hard_pass"] for row in rows), len(rows))
 
 
 def evaluate_policy(
@@ -83,6 +106,22 @@ def evaluate_policy(
     def add_missing(name: str, expected: str, reason: str, message: str) -> None:
         add(name, False, None, expected, message=message, reason=reason)
 
+    def add_pass_rate(
+        name: str, stats: Mapping[str, Any], field: str, path: str, threshold: float
+    ) -> None:
+        expected = f">= {threshold}"
+        if stats.get("cases") is not None and metric_int(stats["cases"], f"{path}.cases") == 0:
+            add(name, False, 0.0, expected, message=f"no samples: {path}.cases=0", reason="no_samples")
+            return
+        if stats.get(field) is None:
+            add_missing(
+                name, expected, "missing_evidence", f"missing evidence: {path}.{field} is unavailable"
+            )
+            return
+        rate = metric_ratio(stats[field], f"{path}.{field}")
+        rate = _counted_rate(stats, rate, "hard_passes", "cases", path)
+        add(name, rate >= threshold, rate, expected)
+
     if "min_cases" in policy:
         minimum = _non_negative_int(policy["min_cases"], "min_cases")
         if "cases" not in summary or summary["cases"] is None:
@@ -98,18 +137,7 @@ def evaluate_policy(
 
     if "min_task_success_rate" in policy:
         threshold = _ratio(policy["min_task_success_rate"], "min_task_success_rate")
-        if "task_success_rate" not in summary or summary["task_success_rate"] is None:
-            add_missing(
-                "min_task_success_rate",
-                f">= {threshold}",
-                "missing_evidence",
-                "missing evidence: summary.task_success_rate is unavailable",
-            )
-        else:
-            rate = metric_ratio(
-                summary["task_success_rate"], "summary.task_success_rate"
-            )
-            add("min_task_success_rate", rate >= threshold, rate, f">= {threshold}")
+        add_pass_rate("min_task_success_rate", summary, "task_success_rate", "summary", threshold)
 
     if "max_soft_warnings" in policy:
         maximum = _non_negative_int(policy["max_soft_warnings"], "max_soft_warnings")
@@ -154,6 +182,9 @@ def evaluate_policy(
         if error_rate is None:
             add_missing("max_tool_error_rate", f"<= {maximum_rate}", reason, message)
         else:
+            error_rate = _counted_rate(
+                summary["tools"], error_rate, "failed_calls", "total_calls", "summary.tools"
+            )
             add("max_tool_error_rate", error_rate <= maximum_rate, error_rate, f"<= {maximum_rate}")
 
     if "scenarios" in policy:
@@ -173,7 +204,7 @@ def evaluate_policy(
             stats = scenario_stats.get(scenario) or {"cases": 0, "pass_rate": 0.0}
             if "min_cases" in rules:
                 minimum = _non_negative_int(rules["min_cases"], f"scenarios.{scenario}.min_cases")
-                actual_cases = int(stats.get("cases", 0))
+                actual_cases = metric_int(stats.get("cases", 0), f"summary.scenarios.{scenario}.cases")
                 add(
                     f"scenario:{scenario}:min_cases",
                     actual_cases >= minimum,
@@ -182,12 +213,9 @@ def evaluate_policy(
                 )
             if "min_pass_rate" in rules:
                 threshold = _ratio(rules["min_pass_rate"], f"scenarios.{scenario}.min_pass_rate")
-                rate = float(stats.get("pass_rate", 0.0))
-                add(
+                add_pass_rate(
                     f"scenario:{scenario}:min_pass_rate",
-                    rate >= threshold,
-                    rate,
-                    f">= {threshold}",
+                    stats, "pass_rate", f"summary.scenarios.{scenario}", threshold,
                 )
 
     if "regression" in policy:
@@ -215,7 +243,8 @@ def evaluate_policy(
             add_missing(case_check, case_limit, "missing_evidence", error)
         else:
             comparison = compare_documents(baseline, document)
-            drop = -float(comparison["metric_deltas"]["task_success_rate"])
+            # Subtract before converting to float (e.g. 8/10 - 7/10 must pass a 0.1 limit).
+            drop = float(_outcome_rate(baseline) - _outcome_rate(document))
             add(drop_check, drop <= max_drop, drop, drop_limit)
             regressions = comparison["regressions"]
             add(case_check, len(regressions) <= allow_regressions, regressions, case_limit)
