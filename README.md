@@ -303,6 +303,8 @@ ADAPTER = simple_adapter(
 
 函数也可以接收两个参数 `(input, context)`，`context` 提供 `run_id`、`attempt`、`timeout_seconds` 等。
 
+同一个引擎内，超时后仍在执行的调用会继续占用线程名额，直到适配器返回。名额上限为有效并发数的两倍，且不会超过适配器声明的 `max_concurrency`。等待名额也计入本次尝试的超时预算。耗尽预算后记录执行失败，不再发起该次调用。Python 线程无法强制撤回已发生的外部写入，请为实际网络请求配置超时和幂等保护。
+
 完整示例：
 
 - `examples/agents/simple_agent.py` + `examples/cases/minimal.jsonl`（`--agent` 方式）
