@@ -26,11 +26,17 @@ python -m examples.refund_benchmark
 ```bash
 python scripts/benchmark_replay.py --delay-ms 0
 python scripts/benchmark_replay.py --delay-ms 10
+python scripts/benchmark_replay.py --resume-rounds 50
 ```
 
 复用仓库中 100 条 BFCL 基线记录，重新构造工具轨迹、执行评分并写入临时 SQLite。分别用 1、4、8 个工作线程，轮换顺序，取 5 次计时中位数。计时范围是整个 `run_suite`，不含读取夹具和建库。10 毫秒等待发生在模拟调用端。两组均无网络请求，吞吐量不能解释为模型服务 QPS。
 
 恢复探针在一批结果提交后抛出异常，关闭并重新打开数据库，再使用同一运行标识续跑。检查每条已保存结果都没有再次调用，剩余用例各调用一次，并逐题比对最终判定和顺序。`repeated_uncommitted` 统计已经调用、尚未提交而在恢复时再次调用的题数，受调度影响。这里模拟协调器中断，没有强杀进程。
+
+使用 `--resume-rounds` 时，脚本先将 100 道题完整跑一遍，再反复恢复同一次运行。每轮都核对顺序与判分，并要求没有新的适配器调用。脚本只使用临时 SQLite，不使用环境中的业务数据库。
+
+- `sql_per_round` 按语句类型记录每轮平均执行次数。恢复时只需批量读取当前运行已完成的 ID，已存在的用例清单不会重复插入。在相同的 100 题本地回放中，每轮查询从 105 次降至 6 次，插入尝试从 100 次降至 0 次。
+- `median_ms` 是开启内存跟踪时整轮恢复耗时的中位数。`peak_python_bytes` 是多轮恢复期间 Python 跟踪到的峰值分配量，不含预加载数据和数据库原生内存。两项用于观察趋势，不设跨机器的固定时间或内存阈值。
 
 ## 3. 按题比较多轮 BFCL
 
