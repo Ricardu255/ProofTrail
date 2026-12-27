@@ -314,9 +314,8 @@ class EvaluationEngine:
             resume=resume,
             case_manifest=manifest,
         )
-        pending = [
-            case for case in cases if not (resume and self.store.has_case(run_id, case.case_id))
-        ]
+        saved = self.store.saved_case_ids(run_id) if resume else set()
+        pending = [case for case in cases if case.case_id not in saved]
         batch: list[dict[str, Any]] = []
         batch_size = min(_DEFAULT_BATCH_SIZE, self.max_in_flight)
         with ThreadPoolExecutor(max_workers=self.workers) as pool:

@@ -7,9 +7,13 @@ import statistics
 import sys
 import tempfile
 import time
+import tracemalloc
 from collections import Counter
 from pathlib import Path
 from threading import Lock
+
+from sqlalchemy import event
+from sqlalchemy.engine import URL
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -25,6 +29,11 @@ from prooftrail import (  # noqa: E402
 from prooftrail.bfcl import bfcl_check  # noqa: E402
 
 DATA = ROOT / "benchmarks" / "bfcl"
+
+
+def _local_store(path, factory=ResultStore):
+    # Never let a developer's PROOFTRAIL_DATABASE_URL redirect a synthetic run.
+    return factory(path, url=URL.create("sqlite", database=str(path.resolve())).render_as_string())
 
 
 class InterruptedRun(Exception):
@@ -92,19 +101,19 @@ def run(path, workers, *, interrupt=False, delay=0.01):
     committed = set()
     if interrupt:
         try:
-            with InterruptAfterCommit(path) as store:
+            with _local_store(path, InterruptAfterCommit) as store:
                 execute(store)
         except InterruptedRun:
             pass
         else:
             raise RuntimeError("interruption was not triggered")
-        with ResultStore(path) as store:
+        with _local_store(path) as store:
             committed = {r["case"]["case_id"] for r in store.list_results("sample")}
         if not 0 < len(committed) < len(cases):
             raise RuntimeError("expected a partially persisted run")
 
     before = calls.copy()
-    with ResultStore(path) as store:
+    with _local_store(path) as store:
         start = time.perf_counter()
         result = execute(store, resume=interrupt)
         elapsed = time.perf_counter() - start
@@ -129,10 +138,70 @@ def run(path, workers, *, interrupt=False, delay=0.01):
     }
 
 
+def profile_resume(path, rounds):
+    """Measure completed-run resume costs separately from model and fixture loading."""
+    cases, records = workload()
+    calls = 0
+    timings = []
+    statements = Counter()
+
+    def call(case, context):
+        nonlocal calls
+        calls += 1
+        return records[case.case_id]
+
+    def count_sql(conn, cursor, statement, parameters, context, many):
+        statements[statement.split()[0]] += 1
+
+    adapter = ProjectAdapter(
+        name="resume-probe", call_agent=call, read_trace=read_trace, extra_checks=bfcl_check
+    )
+    with _local_store(path) as store:
+        engine = EvaluationEngine(adapter, store, workers=4, run_identity="probe-v1")
+
+        def execute(resume):
+            doc = engine.run_suite(cases, "bfcl", source="offline", run_id="probe", resume=resume)
+            return [(row["case"]["case_id"], row["hard_pass"]) for row in doc["results"]]
+
+        expected = execute(False)
+        if expected != [(case.case_id, records[case.case_id]["hard_pass"]) for case in cases]:
+            raise RuntimeError("initial outcomes differ from the archived results")
+        if calls != len(cases):
+            raise RuntimeError("incomplete initial replay")
+        calls = 0
+        event.listen(store.engine, "before_cursor_execute", count_sql)
+        tracemalloc.start()
+        try:
+            for _ in range(rounds):
+                start = time.perf_counter()
+                if execute(True) != expected or calls:
+                    raise RuntimeError("resume changed outcomes or repeated an adapter call")
+                timings.append(time.perf_counter() - start)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    return {
+        "cases": len(cases),
+        "rounds": rounds,
+        "repeated_calls": calls,
+        "sql_per_round": {key: value / rounds for key, value in statements.items()},
+        "median_ms": round(statistics.median(timings) * 1000, 2),
+        "peak_python_bytes": peak,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delay-ms", default=10, choices=(0, 10), type=int)
-    delay_ms = parser.parse_args().delay_ms
+    parser.add_argument("--resume-rounds", type=int, help="profile completed-run resumes only")
+    args = parser.parse_args()
+    if args.resume_rounds is not None:
+        if args.resume_rounds < 1:
+            parser.error("--resume-rounds must be positive")
+        with tempfile.TemporaryDirectory() as tmp:
+            print(json.dumps(profile_resume(Path(tmp) / "profile.db", args.resume_rounds), indent=2))
+        return
+    delay_ms = args.delay_ms
     samples = []
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

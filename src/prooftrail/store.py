@@ -276,6 +276,7 @@ class ResultStore:
                         [
                             {"run_id": run_id, "case_id": case_id, "case_sha256": digest}
                             for case_id, digest in case_manifest.items()
+                            if case_id not in stored
                         ],
                         ["run_id", "case_id"],
                         [],
@@ -317,6 +318,12 @@ class ResultStore:
                 .where(runs.c.run_id == run_id)
                 .values(status=status, finished_at=_now())
             )
+
+    def saved_case_ids(self, run_id: str) -> set[str]:
+        """Read only committed identifiers, scoped to the currently locked run."""
+        with self.engine.connect() as conn:
+            query = select(case_results.c.case_id).where(case_results.c.run_id == run_id)
+            return set(conn.scalars(query))
 
     def has_case(self, run_id: str, case_id: str) -> bool:
         with self.engine.connect() as conn:
