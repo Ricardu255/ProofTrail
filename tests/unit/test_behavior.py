@@ -15,8 +15,10 @@ def _tool(name, ok=True, duration=10.0, module="Tool"):
     )
 
 
-def _llm(name="answer", duration=5.0):
-    return TraceEvent(module="LLM", action=name, duration_ms=duration)
+def _llm(name="answer", duration=5.0, duration_known=True):
+    return TraceEvent(
+        module="LLM", action=name, duration_ms=duration, duration_known=duration_known
+    )
 
 
 def _trace(*events):
@@ -57,6 +59,55 @@ def test_behavior_emits_candidate_checks_for_repeats_and_errors():
     assert checks["repeated_event"].suspected_modules == ("Tool",)
     assert not checks["module_error:Tool"].passed
     assert checks["module_error:Tool"].level == "candidate"
+
+
+def test_max_latency_requires_known_duration_evidence():
+    case = EvalCase(
+        case_id="c",
+        metadata={"system_constraints": {"max_latency_ms": 10}},
+    )
+
+    def latency_check(trace):
+        return next(
+            check for check in behavior_checks(case, trace) if check.name == "max_latency_ms"
+        )
+
+    empty = latency_check(_trace())
+    assert empty.passed is False
+    assert empty.actual is None
+    assert "latency evidence incomplete" in empty.message
+    assert "no event durations reported" in empty.message
+
+    missing = latency_check(_trace(_llm(duration_known=False)))
+    assert missing.passed is False
+    assert missing.actual is None
+    assert "1/1 event(s) missing duration" in missing.message
+
+    partial = latency_check(_trace(_llm(duration=5.0), _llm("b", duration_known=False)))
+    assert partial.passed is False
+    assert partial.actual == 5.0
+    assert "1/2 event(s) missing duration" in partial.message
+
+    flag_false = latency_check(_trace(_llm(duration=5.0, duration_known=False)))
+    assert flag_false.passed is False
+    assert flag_false.actual is None
+
+    over = latency_check(_trace(_llm(duration=11.0)))
+    assert over.passed is False
+    assert over.actual == 11.0
+    assert over.message == "event latency 11ms / limit 10ms"
+
+    partial_over = latency_check(_trace(_llm(duration=11.0), _llm("b", duration_known=False)))
+    assert partial_over.passed is False
+    assert partial_over.actual == 11.0
+    assert partial_over.message == "event latency 11ms / limit 10ms"
+
+    assert latency_check(_trace(_llm(duration=0.0))).passed is True
+    assert latency_check(_trace(_llm(duration=10.0))).passed is True
+
+    no_limit = EvalCase(case_id="c2", metadata={})
+    names = {check.name for check in behavior_checks(no_limit, _trace(_llm()))}
+    assert "max_latency_ms" not in names
 
 
 def test_behavior_rejects_malformed_constraints():
