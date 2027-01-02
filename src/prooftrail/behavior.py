@@ -19,7 +19,9 @@ def evidence_label(value: Any) -> str:
     return "[hidden]"
 
 
-def tool_failure_hint(check: CheckResult) -> dict[str, Any] | None:
+def tool_failure_hint(
+    check: CheckResult, *, strict_arg_types: bool = False
+) -> dict[str, Any] | None:
     """Describe the first unmet tool_args constraint, without guessing among repeated calls."""
     if (check.layer, check.name) != ("behavior", "tool_args"):
         return None
@@ -34,7 +36,7 @@ def tool_failure_hint(check: CheckResult) -> dict[str, Any] | None:
             if isinstance(call, Mapping) and call.get("tool") == tool
         ]
         expected = rule["args"]
-        if any(_matches_args(args, expected) for _, args in matches):
+        if any(_matches_args(args, expected, strict_arg_types) for _, args in matches):
             continue
         hint: dict[str, Any] = {"tool": evidence_label(tool), "source": "tool_args"}
         if len(matches) != 1:
@@ -45,7 +47,8 @@ def tool_failure_hint(check: CheckResult) -> dict[str, Any] | None:
         path: list[str] = []
         while isinstance(expected, Mapping) and isinstance(actual, Mapping):
             key = next((k for k, v in expected.items()
-                        if k not in actual or not _matches_args(actual[k], v)), None)
+                        if k not in actual
+                        or not _matches_args(actual[k], v, strict_arg_types)), None)
             if key is None:
                 break
             if len(path) >= 6:
@@ -80,6 +83,7 @@ _TOOL_BEHAVIOR_KEYS = {
     "ordered_tool_calls",
     "allow_extra_reads",
     "tool_args",
+    "strict_arg_types",
 }
 
 
@@ -223,6 +227,11 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
             f"case {case.case_id}: unknown tool_behavior key(s): {', '.join(sorted(map(str, unknown)))}"
         )
 
+    strict_arg_types = raw.get("strict_arg_types", False)
+    if type(strict_arg_types) is not bool:
+        raise ValueError(
+            f"case {case.case_id}: tool_behavior.strict_arg_types must be boolean"
+        )
     required = _tool_names(raw, "required_tools", case)
     forbidden = _tool_names(raw, "forbidden_tools", case)
     order = _tool_names(raw, "tool_order", case)
@@ -339,7 +348,9 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
         matched_all = False
         for call in calls:
             if (cursor < len(ordered) and call.tool_name == ordered[cursor][0]
-                    and _matches_args(_parse_tool_args(call), ordered[cursor][1])):
+                    and _matches_args(
+                        _parse_tool_args(call), ordered[cursor][1], strict_arg_types
+                    )):
                 cursor += 1
             elif not reads or call.tool_name not in reads:
                 break
@@ -360,7 +371,9 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
             for tool_name, expected_args in parsed_rules:
                 matched = any(
                     call.tool_name == tool_name
-                    and _matches_args(_parse_tool_args(call), expected_args)
+                    and _matches_args(
+                        _parse_tool_args(call), expected_args, strict_arg_types
+                    )
                     for call in calls
                 )
                 if not matched:
@@ -436,14 +449,41 @@ def _parse_tool_args(event: TraceEvent) -> Mapping[str, Any] | None:
     return None
 
 
-def _matches_args(actual: Any, expected: Any) -> bool:
+def _matches_args(actual: Any, expected: Any, strict_types: bool = False) -> bool:
     if isinstance(expected, Mapping):
         if not isinstance(actual, Mapping):
             return False
         return all(
-            key in actual and _matches_args(actual[key], value)
+            key in actual and _matches_args(actual[key], value, strict_types)
             for key, value in expected.items()
         )
+    if strict_types:
+        return _matches_strict_value(actual, expected)
+    return actual == expected
+
+
+def _matches_strict_value(actual: Any, expected: Any) -> bool:
+    """Compare JSON values with booleans distinct from numbers.
+
+    Values nested in lists keep exact equality semantics (exact keys and list
+    length), unlike the top-level expected mapping, which remains a subset.
+    """
+    if isinstance(expected, Mapping):
+        if not isinstance(actual, Mapping) or set(actual) != set(expected):
+            return False
+        return all(
+            _matches_strict_value(actual[key], value)
+            for key, value in expected.items()
+        )
+    if isinstance(expected, list):
+        if not isinstance(actual, list) or len(actual) != len(expected):
+            return False
+        return all(
+            _matches_strict_value(actual_item, expected_item)
+            for actual_item, expected_item in zip(actual, expected, strict=True)
+        )
+    if isinstance(actual, bool) != isinstance(expected, bool):
+        return False
     return actual == expected
 
 

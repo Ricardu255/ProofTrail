@@ -64,6 +64,7 @@ def _trial_failure(
     *,
     message: str | None = None,
     stage: str | None = None,
+    strict_arg_types: bool = False,
 ) -> dict[str, Any]:
     fail_stage = stage or check.layer
     if message is not None:
@@ -78,7 +79,7 @@ def _trial_failure(
         reason = check.message
     else:
         reason = f"check {check.name} failed"
-    hint = tool_failure_hint(check)
+    hint = tool_failure_hint(check, strict_arg_types=strict_arg_types)
     return {
         **({"evidence": hint} if hint else {}),
         "trial": trial_index,
@@ -561,9 +562,20 @@ class EvaluationEngine:
                 trial_hard_passes.append(
                     all(check.passed for check in trial_checks if check.level == "hard")
                 )
+                tool_behavior = case.metadata.get("tool_behavior")
+                strict_arg_types = (
+                    isinstance(tool_behavior, Mapping)
+                    and tool_behavior.get("strict_arg_types") is True
+                )
                 for check in trial_checks:
                     if not check.passed:
-                        trial_failures.append(_trial_failure(trial_index, check))
+                        trial_failures.append(
+                            _trial_failure(
+                                trial_index,
+                                check,
+                                strict_arg_types=strict_arg_types,
+                            )
+                        )
             checks = list(per_trial_checks[0]) if per_trial_checks else []
             if execution_error is not None:
                 for trial_checks in per_trial_checks:
