@@ -73,6 +73,9 @@ def _trial_failure(
         reason = f"final_state:{key} 不符合预期"
     elif fail_stage == "state":
         reason = "final_state 不符合预期"
+    elif (check.layer, check.name) == ("behavior", "max_latency_ms") and check.message:
+        # Keep missing latency evidence distinct from an actual overrun in reports.
+        reason = check.message
     else:
         reason = f"check {check.name} failed"
     hint = tool_failure_hint(check)
