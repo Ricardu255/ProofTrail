@@ -141,7 +141,7 @@ def behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]
         if known_latency > latency_limit:
             passed = False
             actual: float | None = known_latency
-            message = f"event latency {known_latency:.0f}ms / limit {latency_limit:.0f}ms"
+            message = f"event latency {known_latency:g}ms / limit {latency_limit:g}ms"
         elif not events or len(known_events) != len(events):
             passed = False
             actual = known_latency if known_events else None
@@ -150,11 +150,11 @@ def behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckResult]
             else:
                 missing = len(events) - len(known_events)
                 detail = f"{missing}/{len(events)} event(s) missing duration"
-            message = f"latency evidence incomplete: {detail} / limit {latency_limit:.0f}ms"
+            message = f"latency evidence incomplete: {detail} / limit {latency_limit:g}ms"
         else:
             passed = True
             actual = known_latency
-            message = f"event latency {known_latency:.0f}ms / limit {latency_limit:.0f}ms"
+            message = f"event latency {known_latency:g}ms / limit {latency_limit:g}ms"
         checks.append(
             CheckResult(
                 layer="behavior",

@@ -83,6 +83,24 @@ def test_strict_arg_types_defaults_off(path):
     assert check.passed is True
 
 
+@pytest.mark.parametrize("path", ["tool_args", "ordered_tool_calls"])
+def test_strict_arg_types_explicit_false_keeps_legacy(path):
+    case = EvalCase(
+        "s",
+        metadata={
+            "tool_behavior": {
+                "strict_arg_types": False,
+                path: [{"tool": "submit", "args": {"x": True}}],
+            }
+        },
+    )
+    trace = NormalizedTrace(
+        "t", "ok", events=(TraceEvent("Tool", "submit", fields={"tool_input": {"x": 1}}),)
+    )
+    (check,) = tool_behavior_checks(case, trace)
+    assert check.passed is True
+
+
 @pytest.mark.parametrize(
     "expected,actual,passed",
     [
@@ -94,6 +112,15 @@ def test_strict_arg_types_defaults_off(path):
         ({"items": [{"id": 1}]}, {"items": [{"id": 1, "extra": 2}]}, False),
         ({"items": [1]}, {"items": [1, 2]}, False),
         ({"items": [True]}, {"items": [1]}, False),
+        ({"matrix": [[True], [1]]}, {"matrix": [[1], [1.0]]}, False),
+        ({"matrix": [[1], [2]]}, {"matrix": [[1.0], [2.0]]}, True),
+        (
+            {"items": [{"a": 1, "b": [True]}]},
+            {"items": [{"b": [1], "a": 1.0}]},
+            False,
+        ),
+        ({"items": [{"a": 1}]}, {"items": [{"a": 1.0}]}, True),
+        ({"flag": False}, {"flag": 0}, False),
         ({"x": None}, {}, False),
         ({"x": None}, {"x": None}, True),
         ({"x": 0}, {"x": None}, False),
@@ -139,6 +166,9 @@ def test_strict_arg_types_read_json_string_tool_input():
 
     assert run('{"flag": true}') is True
     assert run('{"flag": 1}') is False
+    assert run('{"flag": "true"}') is False
+    assert run("not json") is False
+    assert run('[true]') is False
 
 
 def test_tool_failure_hint_reuses_strict_arg_types():
@@ -176,6 +206,112 @@ def test_tool_failure_hint_reuses_strict_arg_types():
         "path": ["payload", "flag"],
     }
     assert "SECRET" not in str(hint)
+
+
+def test_strict_tool_failure_hint_safe_paths_for_lists_and_sensitive_keys():
+    list_case = EvalCase(
+        "s",
+        metadata={
+            "tool_behavior": {
+                "strict_arg_types": True,
+                "tool_args": [
+                    {"tool": "submit", "args": {"items": [{"flag": True}]}}
+                ],
+            }
+        },
+    )
+    list_trace = NormalizedTrace(
+        "t",
+        "ok",
+        events=(
+            TraceEvent(
+                "Tool", "submit", fields={"tool_input": {"items": [{"flag": 1}]}}
+            ),
+        ),
+    )
+    (list_check,) = tool_behavior_checks(list_case, list_trace)
+    list_hint = tool_failure_hint(list_check, strict_arg_types=True)
+    assert list_hint["kind"] == "argument_mismatch"
+    assert list_hint["path"] == ["items"]
+
+    secret_case = EvalCase(
+        "s",
+        metadata={
+            "tool_behavior": {
+                "strict_arg_types": True,
+                "tool_args": [{"tool": "submit", "args": {"token": True}}],
+            }
+        },
+    )
+    secret_trace = NormalizedTrace(
+        "t",
+        "ok",
+        events=(
+            TraceEvent("Tool", "submit", fields={"tool_input": {"token": 1}}),
+        ),
+    )
+    (secret_check,) = tool_behavior_checks(secret_case, secret_trace)
+    secret_hint = tool_failure_hint(secret_check, strict_arg_types=True)
+    assert secret_hint["path"] == ["[hidden]"]
+    assert "token" not in str(secret_hint)
+
+
+def test_strict_arg_types_with_ordered_rules_and_allowed_reads():
+    case = EvalCase(
+        "s",
+        metadata={
+            "tool_behavior": {
+                "strict_arg_types": True,
+                "ordered_tool_calls": [
+                    {"tool": "write", "args": {"flag": True}},
+                    {"tool": "write", "args": {"count": 1}},
+                ],
+                "allow_extra_reads": ["read"],
+            }
+        },
+    )
+
+    def run(flag, count):
+        trace = NormalizedTrace(
+            "t",
+            "ok",
+            events=(
+                TraceEvent("Tool", "read", fields={"tool_input": {}}),
+                TraceEvent("Tool", "write", fields={"tool_input": {"flag": flag}}),
+                TraceEvent("Tool", "write", fields={"tool_input": {"count": count}}),
+            ),
+        )
+        return tool_behavior_checks(case, trace)[0]
+
+    assert run(True, 1.0).passed is True
+    assert run(1, 1).passed is False
+
+
+def test_strict_arg_types_and_strict_state_types_are_independent():
+    state_case = EvalCase(
+        "s", metadata={"strict_state_types": True, "final_state": {"ok": True}}
+    )
+    assert state_checks(state_case, {"ok": 1})[0].passed is False
+
+    tool_case = EvalCase(
+        "s",
+        metadata={
+            "strict_state_types": True,
+            "tool_behavior": {
+                "tool_args": [{"tool": "submit", "args": {"x": True}}]
+            },
+        },
+    )
+    trace = NormalizedTrace(
+        "t", "ok", events=(TraceEvent("Tool", "submit", fields={"tool_input": {"x": 1}}),)
+    )
+    assert tool_behavior_checks(tool_case, trace)[0].passed is True
+
+    state_legacy = EvalCase(
+        "s",
+        metadata={"tool_behavior": {"strict_arg_types": True}, "final_state": {"ok": True}},
+    )
+    assert state_checks(state_legacy, {"ok": 1})[0].passed is True
 
 
 def _rules(order):

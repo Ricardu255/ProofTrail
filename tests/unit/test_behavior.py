@@ -102,8 +102,50 @@ def test_max_latency_requires_known_duration_evidence():
     assert partial_over.actual == 11.0
     assert partial_over.message == "event latency 11ms / limit 10ms"
 
+    unknown_over = latency_check(_trace(_llm(duration=11.0, duration_known=False)))
+    assert unknown_over.passed is False
+    assert unknown_over.actual is None
+    assert "latency evidence incomplete" in unknown_over.message
+    assert "event latency" not in unknown_over.message
+
+    partial_zero = latency_check(
+        _trace(_llm(duration=0.0), _llm("b", duration_known=False))
+    )
+    assert partial_zero.passed is False
+    assert partial_zero.actual == 0.0
+    assert "1/2 event(s) missing duration" in partial_zero.message
+
+    unknown_ignored = latency_check(
+        _trace(_llm(duration=5.0), _llm("b", duration=100.0, duration_known=False))
+    )
+    assert unknown_ignored.passed is False
+    assert unknown_ignored.actual == 5.0
+    assert "latency evidence incomplete" in unknown_ignored.message
+
     assert latency_check(_trace(_llm(duration=0.0))).passed is True
     assert latency_check(_trace(_llm(duration=10.0))).passed is True
+    exact_sum = latency_check(_trace(_llm(duration=4.0), _llm("b", duration=6.0)))
+    assert exact_sum.passed is True and exact_sum.actual == 10.0
+    just_over = latency_check(_trace(_llm(duration=5.0), _llm("b", duration=5.01)))
+    assert just_over.passed is False
+    assert just_over.actual == 10.01
+    assert just_over.message == "event latency 10.01ms / limit 10ms"
+
+    zero_limit = EvalCase(
+        case_id="zero", metadata={"system_constraints": {"max_latency_ms": 0}}
+    )
+    assert next(
+        check for check in behavior_checks(zero_limit, _trace(_llm(duration=0.0)))
+        if check.name == "max_latency_ms"
+    ).passed is True
+    assert next(
+        check for check in behavior_checks(zero_limit, _trace(_llm(duration=0.01)))
+        if check.name == "max_latency_ms"
+    ).passed is False
+    assert next(
+        check for check in behavior_checks(zero_limit, _trace())
+        if check.name == "max_latency_ms"
+    ).passed is False
 
     no_limit = EvalCase(case_id="c2", metadata={})
     names = {check.name for check in behavior_checks(no_limit, _trace(_llm()))}
@@ -295,6 +337,10 @@ def test_tool_args_match_with_mapping_input_and_nested_subset():
         (["A", "A", "B"], "ABB", False),
         (["A", "A", "B"], "AAA", False),
         (["A", "A", "B"], "AABB", False),
+        (["A", "A"], "AA", True),
+        (["A", "A"], "A", False),
+        (["A", "A"], "AAA", False),
+        (["A", "B"], "BA", True),
         ([], "", True),
         ([], "A", False),
     ],
@@ -310,6 +356,20 @@ def test_unordered_tool_calls_match_counts_not_order(wanted, actual, passed):
     assert checks[0].passed is passed
     assert checks[0].expected == wanted
     assert checks[0].actual == list(actual)
+
+
+def test_unordered_tool_calls_strips_names_and_rejects_blank():
+    case = EvalCase(
+        case_id="c",
+        metadata={"tool_behavior": {"unordered_tool_calls": [" A ", "B "]}},
+    )
+    assert tool_behavior_checks(case, _trace(_tool("A"), _tool("B")))[0].passed is True
+    for bad in (["  "], None):
+        bad_case = EvalCase(
+            case_id="c", metadata={"tool_behavior": {"unordered_tool_calls": bad}}
+        )
+        with pytest.raises(ValueError):
+            tool_behavior_checks(bad_case, _trace())
 
 
 def test_unordered_tool_calls_keeps_ordered_constraints_separate():

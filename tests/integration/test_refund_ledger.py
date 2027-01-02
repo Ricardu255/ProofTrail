@@ -45,8 +45,11 @@ def test_refund_outcomes_and_independent_evidence(tmp_path, monkeypatch):
     }
     for name in ("normal", "single_lookup", "extra_lookup", "lost_reply"):
         assert rows[name]["state"]["ledger"] == [["A", 29900]]
+        assert rows[name]["state"]["writes"] == ["A"]
+        assert rows[name]["state"]["balances"] == {"A": 0, "B": 29900}
     assert rows["fake_reply"]["state"]["ledger"] == []
     assert rows["fake_reply"]["state"]["writes"] == []
+    assert rows["fake_reply"]["state"]["balances"] == {"A": 29900, "B": 29900}
     assert rows["cancel"]["state"]["writes"] == []
     assert rows["change_target"]["state"]["balances"] == {"A": 29900, "B": 0}
     assert rows["rollback"]["state"]["ledger"] == []
