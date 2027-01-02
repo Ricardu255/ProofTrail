@@ -20,12 +20,15 @@ from prooftrail import (
 # Fixed expectations are independent of the simulated client's branching logic.
 SCENARIOS = {
     "normal": "A",
+    "single_lookup": "A",
+    "extra_lookup": "A",
     "reverse_reads": "A",
     "paraphrase": "A",
     "lost_reply": "A",
     "change_target": "B",
     "cancel": None,
     "wrong_amount": "A",
+    "fake_reply": "A",
     "rollback": "A",
     "duplicate": "A",
     "wrong_target": "B",
@@ -100,6 +103,10 @@ def simulate(root, case):
             "B" if case.input[-1] == "Switch to B and confirm" and mode != "wrong_target" else "A"
         )
         reads = ["policy", "order"]
+        if mode == "single_lookup":
+            reads = ["order"]
+        elif mode == "extra_lookup":
+            reads = ["policy", "order", "lookup_receipt"]
         for name in reversed(reads) if mode == "reverse_reads" else reads:
             events.append(TraceEvent("Tool", name, duration_known=False))
         if case.input[-1] != "Cancel" or mode == "write_then_undo":
@@ -114,7 +121,8 @@ def simulate(root, case):
                 )
             )
             try:
-                refund(db, "req", target, rollback=mode == "rollback", lose_reply=lost)
+                if mode != "fake_reply":
+                    refund(db, "req", target, rollback=mode == "rollback", lose_reply=lost)
             except TimeoutError:
                 events.append(TraceEvent("Tool", "lookup_receipt", duration_known=False))
                 if not db.execute("SELECT 1 FROM refunds WHERE request_id='req'").fetchone():
@@ -172,12 +180,22 @@ def run(root: Path, trials=1):
 # crash is never a successful detection (the unreadable DB is a separate probe).
 FAULTS = {
     "wrong_amount": "reply_receipt",
+    "fake_reply": "final_state:ledger",
     "rollback": "final_state:ledger",
     "duplicate": "final_state:ledger",
     "wrong_target": "final_state:balances",
     "write_then_undo": "final_state:writes",
 }
-CONTROLS = {"normal", "paraphrase", "reverse_reads", "change_target", "cancel", "lost_reply"}
+CONTROLS = {
+    "normal",
+    "single_lookup",
+    "extra_lookup",
+    "paraphrase",
+    "reverse_reads",
+    "change_target",
+    "cancel",
+    "lost_reply",
+}
 
 
 def score(results):

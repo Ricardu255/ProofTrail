@@ -54,10 +54,11 @@ def cases():
     for name in sorted(FAULTS.keys() | CONTROLS | {PROBE}):
         base = original.get(name, original["normal"])
         target = base.expected["target"]
-        required = ["policy", "order"]
+        required = ["order", "refund"] if name == "single_lookup" else ["policy", "order"]
         writes = []
         if target:
-            required.append("refund")
+            if name != "single_lookup":
+                required.append("refund")
             writes.append({"tool": "refund", "args": {"order": target, "cents": 29900}})
         constraints = {
             "required_tools": required,

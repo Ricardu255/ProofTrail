@@ -285,6 +285,56 @@ def test_tool_args_match_with_mapping_input_and_nested_subset():
     assert tool_behavior_checks(case, _trace(event))[0].passed is True
 
 
+@pytest.mark.parametrize(
+    "wanted,actual,passed",
+    [
+        (["A", "A", "B"], "BAA", True),
+        (["A", "A", "B"], "ABA", True),
+        (["A", "A", "B"], "AAB", True),
+        (["A", "A", "B"], "AB", False),
+        (["A", "A", "B"], "ABB", False),
+        (["A", "A", "B"], "AAA", False),
+        (["A", "A", "B"], "AABB", False),
+        ([], "", True),
+        ([], "A", False),
+    ],
+)
+def test_unordered_tool_calls_match_counts_not_order(wanted, actual, passed):
+    case = EvalCase(
+        case_id="c",
+        metadata={"tool_behavior": {"unordered_tool_calls": wanted}},
+    )
+    trace = _trace(*(_tool(name) for name in actual))
+    checks = tool_behavior_checks(case, trace)
+    assert [check.name for check in checks] == ["unordered_tool_calls"]
+    assert checks[0].passed is passed
+    assert checks[0].expected == wanted
+    assert checks[0].actual == list(actual)
+
+
+def test_unordered_tool_calls_keeps_ordered_constraints_separate():
+    case = EvalCase(
+        case_id="c",
+        metadata={
+            "tool_behavior": {
+                "required_tools": ["A", "B"],
+                "max_tool_calls": 3,
+                "ordered_tool_calls": [
+                    {"tool": "A", "args": {}},
+                    {"tool": "B", "args": {}},
+                ],
+                "unordered_tool_calls": ["A", "A", "B"],
+            }
+        },
+    )
+    trace = _trace(_tool("B"), _tool("A"), _tool("A"))
+    checks = {check.name: check for check in tool_behavior_checks(case, trace)}
+    assert checks["required_tools"].passed is True
+    assert checks["max_tool_calls"].passed is True
+    assert checks["ordered_tool_calls"].passed is False
+    assert checks["unordered_tool_calls"].passed is True
+
+
 def test_tool_behavior_rejects_unknown_keys_and_bad_types():
     bad_key = EvalCase(case_id="c", metadata={"tool_behavior": {"unknown": []}})
     with pytest.raises(ValueError):
@@ -295,3 +345,13 @@ def test_tool_behavior_rejects_unknown_keys_and_bad_types():
     bad_limit = EvalCase(case_id="c", metadata={"tool_behavior": {"max_tool_calls": -1}})
     with pytest.raises(ValueError):
         tool_behavior_checks(bad_limit, _trace())
+    bad_unordered = EvalCase(
+        case_id="c", metadata={"tool_behavior": {"unordered_tool_calls": "A"}}
+    )
+    with pytest.raises(ValueError):
+        tool_behavior_checks(bad_unordered, _trace())
+    bad_item = EvalCase(
+        case_id="c", metadata={"tool_behavior": {"unordered_tool_calls": ["A", 1]}}
+    )
+    with pytest.raises(ValueError):
+        tool_behavior_checks(bad_item, _trace())

@@ -84,6 +84,7 @@ _TOOL_BEHAVIOR_KEYS = {
     "allow_extra_reads",
     "tool_args",
     "strict_arg_types",
+    "unordered_tool_calls",
 }
 
 
@@ -236,6 +237,7 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
     forbidden = _tool_names(raw, "forbidden_tools", case)
     order = _tool_names(raw, "tool_order", case)
     expected_calls = _tool_names(raw, "expected_tool_calls", case)
+    unordered_calls = _tool_names(raw, "unordered_tool_calls", case)
 
     calls = trace.tool_calls()
     actual = [call.tool_name for call in calls]
@@ -335,6 +337,25 @@ def tool_behavior_checks(case: EvalCase, trace: NormalizedTrace) -> list[CheckRe
                 actual=actual,
                 expected=expected_calls,
                 message="observed tool sequence must equal expected_tool_calls",
+                dimension="tool_use",
+            )
+        )
+    if unordered_calls is not None:
+        # Empty list is valid and means no tool calls, as with expected_tool_calls.
+        counts_match = Counter(actual) == Counter(unordered_calls)
+        checks.append(
+            CheckResult(
+                layer="behavior",
+                level="hard",
+                name="unordered_tool_calls",
+                passed=counts_match,
+                actual=actual,
+                expected=unordered_calls,
+                message=(
+                    "tool call counts match unordered_tool_calls"
+                    if counts_match
+                    else "tool call counts must equal unordered_tool_calls"
+                ),
                 dimension="tool_use",
             )
         )

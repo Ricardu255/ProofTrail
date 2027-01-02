@@ -481,7 +481,9 @@ prooftrail run \
 | `max_tool_calls` | 工具调用总次数上限 |
 | `no_tool_errors` | 所有工具调用必须成功（不能有 error / 非 ok 状态） |
 | `expected_tool_calls` | 实际工具调用序列必须与期望完全一致 |
+| `unordered_tool_calls` | 忽略顺序核对每个工具调用次数（多重集精确匹配）；空列表表示不应有工具调用，不配对参数 |
 | `tool_args` | 工具参数子集匹配，如 `[{"tool":"read_file","args":{"path":"reports/2025_q4.md"}}]`；从 `fields.tool_input`（JSON 字符串或 dict）解析参数 |
+| `strict_arg_types` | 可选布尔开关，要求 `tool_args` 与 `ordered_tool_calls` 区分参数中的布尔值与数字；默认关闭 |
 
 ```json
 {
@@ -507,6 +509,7 @@ prooftrail run \
 - 失败会记为 `hard` 检查未通过，并在报告中归因到 `tool_use` 维度。
 - 指标层同时统计调用总数、平均调用次数、工具错误率、`sequence_match`（序列精确匹配率）与 `tool_call_f1`（多重集 precision/recall/F1）。
 - `tool_args` 支持嵌套对象子集匹配；参数名顺序无关。Web 任务卡片也提供「参数匹配」JSON 输入。
+- `unordered_tool_calls` 只统计工具名及次数，不核对参数，也不能证明两次同类查询查的是不同对象；涉及先授权再写入的任务仍需使用 `ordered_tool_calls`。
 
 ## Case 格式
 
@@ -665,8 +668,8 @@ scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases
 
 在仓库根目录安装项目后运行 `python -m examples.refund_ledger`。示例用固定脚本模拟客服，在每次独立执行时创建新的 SQLite 库，实际执行写入。评测端用单独的只读连接检查账本、余额和操作日志，并核对模板回复中的订单与金额。临时目录退出后删除，不接入外部模型或支付系统。
 
-- 6 个合法对照应通过，包括改变只读步骤顺序、改用同义表述、确认前取消，以及提交成功后丢失回执再查账。
-- 5 个业务故障应按对应原因被拦下，包括回复金额错误、事务回滚、重复退款、退错订单、取消后写入再撤销。另有 1 个账本读取失败探针，单独验证执行错误。
+- 8 个合法对照应通过，包括只查询一次、额外查询后仍只落一笔正确退款、改变只读步骤顺序、改用同义表述、确认前取消，以及提交成功后丢失回执再查账。
+- 6 个业务故障应按对应原因被拦下，包括回复金额错误、回复成功却未落账、事务回滚、重复退款、退错订单、取消后写入再撤销。另有 1 个账本读取失败探针，单独验证执行错误。
 - 可运行 `python -m pytest tests/integration/test_refund_ledger.py` 验证每组的预期结果和实际失败项。场景中的错误由样例主动注入，不代表真实模型的错误率。
 
 进一步验证评测器本身，可在仓库根目录运行 `python -m examples.refund_benchmark`。它在同一批证据上比较四组检查，展示回复、工具轨迹和账本分别能发现哪些故障。参见[退款故障注入、断点恢复与 BFCL 重复试验](benchmarks/validation.md)。
@@ -674,6 +677,8 @@ scripts/             # verify_evidence.py / run_case_study.py / build_bfcl_cases
 ### 按业务需要收紧规则
 
 `metadata.strict_state_types: true` 启用终态 JSON 布尔值严格匹配，包括嵌套对象和列表。数字 1 与 true、0 与 false 分开判断，299 和 299.0 视为同一数字。未指定时保持原有行为。
+
+`metadata.tool_behavior.strict_arg_types: true` 对 `tool_args` 和 `ordered_tool_calls` 启用同样的布尔类型区分，默认关闭。嵌套对象仍按子集匹配，列表保持等长逐项比较，列表内对象使用精确键集合而不改成子集匹配；缺字段与显式 null 保持不同。`tool_failure_hint` 复用该判断，只输出安全字段路径。
 
 在 `metadata.tool_behavior` 中可加入以下规则。每一步在同一次调用上匹配名称和参数，调用最多用一次。默认完全匹配，只有显式列出的只读调用允许额外出现。只读名单由用例作者负责核实，框架无法从工具名判断是否有副作用。原有 `tool_args` 仍按存在性匹配。
 

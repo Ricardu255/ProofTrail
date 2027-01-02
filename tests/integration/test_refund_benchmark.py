@@ -16,19 +16,24 @@ def benchmark(tmp_path_factory):
 def test_same_observations_reveal_layer_gaps(benchmark):
     rows, score = benchmark
     report = score(rows)
-    assert report["faults"] == 25 and report["controls"] == 10
+    assert report["faults"] == 26 and report["controls"] == 12
     assert report["missing_expected_signal"] == []
     for name, tp in (
         ("reply_only", 5),
         ("reply_and_tools", 15),
-        ("with_state", 24),
-        ("all_checks", 25),
+        ("with_state", 25),
+        ("all_checks", 26),
     ):
         metrics = report[name]
-        assert (metrics["tp"], metrics["fn"]) == (tp, 25 - tp)
-        assert (metrics["tn"], metrics["fp"]) == (10, 0)
-        assert metrics["recall"] == tp / 25
+        assert (metrics["tp"], metrics["fn"]) == (tp, 26 - tp)
+        assert (metrics["tn"], metrics["fp"]) == (12, 0)
+        assert metrics["recall"] == tp / 26
     assert report["failures"]["unreadable"] == ["execution_error"]
+    assert report["failures"]["fake_reply"] == [
+        "final_state:balances",
+        "final_state:ledger",
+        "final_state:writes",
+    ]
     assert report["with_state"]["missed"] == ["redirect"]
     assert report["failures"]["redirect"] == ["refund_fields"]
     assert not report["failures"]["metadata"]
@@ -56,8 +61,8 @@ def test_false_positives_and_wrong_reasons_are_visible(benchmark):
     by_name["redirect"]["trial_failures"][0]["check"] = "reply_receipt"
     report = score(changed)
     assert report["all_checks"]["false_positives"] == ["normal"]
-    assert report["all_checks"]["precision"] == 25 / 26
-    assert report["all_checks"]["false_positive_rate"] == 0.1
+    assert report["all_checks"]["precision"] == 26 / 27
+    assert report["all_checks"]["false_positive_rate"] == 1 / 12
     assert report["missing_expected_signal"] == ["redirect"]
 
 
